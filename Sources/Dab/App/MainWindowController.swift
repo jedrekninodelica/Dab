@@ -14,6 +14,7 @@ final class MainWindowController: NSWindowController {
     private let layersPanel = LayersPanel()
     private let statusLeftLabel = NSTextField(labelWithString: "")
     private let statusCursorLabel = NSTextField(labelWithString: "")
+    private let statusSelectionLabel = NSTextField(labelWithString: "")
     private let statusZoomLabel = NSTextField(labelWithString: "100%")
     private var zoomSlider: NSSlider!
 
@@ -104,6 +105,10 @@ final class MainWindowController: NSWindowController {
         statusCursorLabel.textColor = .secondaryLabelColor
         statusCursorLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        statusSelectionLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        statusSelectionLabel.textColor = .secondaryLabelColor
+        statusSelectionLabel.translatesAutoresizingMaskIntoConstraints = false
+
         let zoomOutBtn = makeStatusButton(title: "−", action: #selector(zoomOutAction(_:)))
         let zoomInBtn = makeStatusButton(title: "+", action: #selector(zoomInAction(_:)))
         let fitBtn = makeStatusButton(title: "Fit", action: #selector(zoomToFitAction(_:)))
@@ -127,12 +132,15 @@ final class MainWindowController: NSWindowController {
 
         statusBar.addSubview(statusLeftLabel)
         statusBar.addSubview(statusCursorLabel)
+        statusBar.addSubview(statusSelectionLabel)
         statusBar.addSubview(zoomControls)
         NSLayoutConstraint.activate([
             statusLeftLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
             statusLeftLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             statusCursorLabel.leadingAnchor.constraint(equalTo: statusLeftLabel.trailingAnchor, constant: 18),
             statusCursorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            statusSelectionLabel.leadingAnchor.constraint(equalTo: statusCursorLabel.trailingAnchor, constant: 18),
+            statusSelectionLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             zoomControls.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
             zoomControls.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
         ])
@@ -320,6 +328,58 @@ final class MainWindowController: NSWindowController {
             self.toolsPanel.syncSelection()
             self.toolOptionsBar.rebuildForActiveTool()
         }
+        canvasView.onSelectionChanged = { [weak self] bounds in
+            guard let self else { return }
+            if let bounds, !bounds.isEmpty {
+                self.statusSelectionLabel.stringValue = "Selection: \(Int(bounds.width)) × \(Int(bounds.height))"
+            } else {
+                self.statusSelectionLabel.stringValue = ""
+            }
+        }
+    }
+
+    // MARK: - Selection Actions
+
+    @objc func selectAllAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        doc.selection = SelectionMask.makeAll(width: doc.width, height: doc.height)
+        canvasView.refreshSelectionOverlay()
+    }
+
+    @objc func deselectAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        doc.selection = nil
+        canvasView.refreshSelectionOverlay()
+    }
+
+    @objc func invertSelectionAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        if let sel = doc.selection {
+            sel.invert()
+            if sel.isEmpty { doc.selection = nil }
+        } else {
+            doc.selection = SelectionMask.makeAll(width: doc.width, height: doc.height)
+        }
+        canvasView.refreshSelectionOverlay()
+    }
+
+    @objc func featherSelectionAction(_ sender: Any?) {
+        guard let doc = activeDocument, let sel = doc.selection, !sel.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = "Feather Selection"
+        alert.informativeText = "Enter feather radius in pixels (softens selection edges)."
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        input.stringValue = "8"
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let radius = max(1, min(200, CGFloat(Double(input.stringValue) ?? 8)))
+        sel.feather(radius: radius)
+        canvasView.refreshSelectionOverlay()
     }
 
     // MARK: - View / Zoom Actions

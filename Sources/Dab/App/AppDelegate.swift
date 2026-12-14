@@ -67,7 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Select All", action: #selector(selectAllSelection(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: "Deselect", action: #selector(deselectSelection(_:)), keyEquivalent: "d")
+        editMenu.addItem(withTitle: "Invert Selection", action: #selector(invertSelection(_:)), keyEquivalent: "i")
+        editMenu.addItem(withTitle: "Feather Selection…", action: #selector(featherSelection(_:)), keyEquivalent: "")
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -177,5 +181,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func mergeLayerDown(_ sender: Any?) {
         mainWindowController?.mergeLayerDownAction(sender)
+    }
+
+    @objc private func selectAllSelection(_ sender: Any?) {
+        mainWindowController?.selectAllAction(sender)
+    }
+
+    @objc private func deselectSelection(_ sender: Any?) {
+        mainWindowController?.deselectAction(sender)
+    }
+
+    @objc private func invertSelection(_ sender: Any?) {
+        mainWindowController?.invertSelectionAction(sender)
+    }
+
+    @objc private func featherSelection(_ sender: Any?) {
+        mainWindowController?.featherSelectionAction(sender)
     }
 }

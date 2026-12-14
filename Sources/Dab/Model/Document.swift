@@ -9,6 +9,7 @@ final class DabDocument {
     let height: Int
     var layers: [Layer]
     var activeLayerIndex: Int
+    var selection: SelectionMask?
     var isDirty: Bool = false
 
     static let defaultWidth = 1920

@@ -6,6 +6,14 @@ import CoreGraphics
 /// to Core Graphics bottom-left coordinates for the layer's CGContext.
 enum DrawingEngine {
 
+    /// Clips `ctx` to `selection` if present. Call inside a `saveGState()` / `restoreGState()` pair.
+    static func applySelectionClip(_ selection: SelectionMask?, to ctx: CGContext, width: Int, height: Int) {
+        guard let selection, !selection.isEmpty, let maskImg = selection.makeClipMaskImage() else {
+            return
+        }
+        ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height), mask: maskImg)
+    }
+
     // MARK: - Brush & Eraser
 
     /// Draws a smooth dabbed stroke between `from` and `to` (top-left image coords).
@@ -20,7 +28,8 @@ enum DrawingEngine {
         antialiasing: Bool,
         blendMode: LayerBlendMode,
         isEraser: Bool,
-        pressure: CGFloat = 1.0
+        pressure: CGFloat = 1.0,
+        selection: SelectionMask? = nil
     ) -> CGRect {
         let effectiveSize = max(1.0, size * max(0.15, min(1.0, pressure)))
         let radius = effectiveSize * 0.5
@@ -31,6 +40,7 @@ enum DrawingEngine {
         let p1 = CGPoint(x: end.x, y: h - end.y)
 
         ctx.saveGState()
+        applySelectionClip(selection, to: ctx, width: layer.width, height: layer.height)
         ctx.setShouldAntialias(antialiasing)
         ctx.setBlendMode(isEraser ? .clear : blendMode.cgBlendMode)
 
@@ -99,7 +109,8 @@ enum DrawingEngine {
         from start: CGPoint,
         to end: CGPoint,
         color: NSColor,
-        size: CGFloat
+        size: CGFloat,
+        selection: SelectionMask? = nil
     ) -> CGRect {
         let pxSize = max(1, Int(round(size)))
         let half = pxSize / 2
@@ -118,6 +129,7 @@ enum DrawingEngine {
         var err = dx + dy
 
         ctx.saveGState()
+        applySelectionClip(selection, to: ctx, width: layer.width, height: layer.height)
         ctx.setShouldAntialias(false)
         ctx.setFillColor((color.usingColorSpace(.deviceRGB) ?? color).cgColor)
 
@@ -156,13 +168,17 @@ enum DrawingEngine {
         on layer: Layer,
         at point: CGPoint,
         color: NSColor,
-        tolerance: Int
+        tolerance: Int,
+        selection: SelectionMask? = nil
     ) -> CGRect {
         let w = layer.width
         let h = layer.height
         let sx = Int(floor(point.x))
         let sy = Int(floor(point.y))
         guard sx >= 0, sx < w, sy >= 0, sy < h, let rawPtr = layer.context.data else {
+            return .zero
+        }
+        if let sel = selection, !sel.isEmpty, sel.pixels[sy * w + sx] == 0 {
             return .zero
         }
 
@@ -191,6 +207,9 @@ enum DrawingEngine {
 
         @inline(__always)
         func matches(_ x: Int, _ y: Int) -> Bool {
+            if let sel = selection, !sel.isEmpty, sel.pixels[y * w + x] == 0 {
+                return false
+            }
             let i = (y * w + x) * 4
             return abs(Int(pixels[i]) - tr) <= maxDiff &&
                    abs(Int(pixels[i + 1]) - tg) <= maxDiff &&
@@ -289,7 +308,8 @@ enum DrawingEngine {
         fillColor: NSColor,
         lineWidth: CGFloat,
         fillMode: ShapeFillMode,
-        antialiasing: Bool
+        antialiasing: Bool,
+        selection: SelectionMask? = nil
     ) -> CGRect {
         let ctx = layer.context
         let h = CGFloat(layer.height)
@@ -297,6 +317,7 @@ enum DrawingEngine {
         let p1 = CGPoint(x: end.x, y: h - end.y)
 
         ctx.saveGState()
+        applySelectionClip(selection, to: ctx, width: layer.width, height: layer.height)
         ctx.setShouldAntialias(antialiasing)
         ctx.setLineWidth(max(1, lineWidth))
         ctx.setLineCap(.round)
@@ -357,7 +378,8 @@ enum DrawingEngine {
         color: NSColor,
         fontSize: CGFloat,
         bold: Bool,
-        italic: Bool
+        italic: Bool,
+        selection: SelectionMask? = nil
     ) -> CGRect {
         guard !text.isEmpty else { return .zero }
 
@@ -382,6 +404,7 @@ enum DrawingEngine {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = nsCtx
         ctx.saveGState()
+        applySelectionClip(selection, to: ctx, width: layer.width, height: layer.height)
         ctx.setShouldAntialias(true)
         let drawY = h - topLeftPoint.y - textSize.height
         attrStr.draw(at: NSPoint(x: topLeftPoint.x, y: drawY))

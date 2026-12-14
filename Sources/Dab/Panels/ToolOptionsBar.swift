@@ -201,8 +201,14 @@ final class ToolOptionsBar: NSView {
         case .zoom:
             stack.addArrangedSubview(makeHint("Click: Zoom in  •  Option-click: Zoom out"))
 
-        case .rectSelect, .ellipseSelect, .lassoSelect, .move:
-            stack.addArrangedSubview(makeHint("Selection tools activate in Step 5"))
+        case .rectSelect, .ellipseSelect:
+            stack.addArrangedSubview(makeHint("Drag to select  •  Shift: 1:1  •  ⌘D: Deselect  •  ⌘I: Invert"))
+
+        case .lassoSelect:
+            stack.addArrangedSubview(makeHint("Drag freehand to select  •  ⌘D: Deselect  •  ⌘I: Invert"))
+
+        case .move:
+            stack.addArrangedSubview(makeHint("Drag to move selected pixels  •  Option-drag: move outline only"))
         }
     }
 

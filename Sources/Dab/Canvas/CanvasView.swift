@@ -19,6 +19,7 @@ final class CanvasView: NSView {
     var onDocumentEdited: (() -> Void)?
     var onColorPicked: (() -> Void)?
     var onToolShortcut: ((ToolKind) -> Void)?
+    var onSelectionChanged: ((CGRect?) -> Void)?
 
     private(set) var zoom: CGFloat = 1.0 {
         didSet { onZoomChanged?(zoom) }
@@ -45,6 +46,18 @@ final class CanvasView: NSView {
     private var lastImagePoint: CGPoint?
     private var shapeStartPoint: CGPoint?
     private var shapeCurrentPoint: CGPoint?
+
+    // Selection creation / move state
+    private var lassoPoints: [CGPoint] = []
+    private var selectionOverlayImage: CGImage?
+    private var antsPhase: Int = 0
+    private var antsTimer: Timer?
+
+    // Floating moved pixels during Move Selection drag
+    private var floatingPixelsImage: CGImage?
+    private var moveStartImagePoint: CGPoint?
+    private var moveDelta: CGPoint = .zero
+    private var moveMaskOnly: Bool = false
 
     private static let minZoom: CGFloat = 0.05
     private static let maxZoom: CGFloat = 32.0
@@ -127,11 +140,44 @@ final class CanvasView: NSView {
         guard let doc = document else {
             compositeContext = nil
             cachedComposite = nil
+            refreshSelectionOverlay()
             needsDisplay = true
             return
         }
         recomposite(in: CGRect(x: 0, y: 0, width: doc.width, height: doc.height))
+        refreshSelectionOverlay()
         needsDisplay = true
+    }
+
+    func refreshSelectionOverlay() {
+        if let sel = document?.selection, !sel.isEmpty {
+            selectionOverlayImage = sel.makeOutlineOverlay(phase: antsPhase)
+            startAntsTimerIfNeeded()
+            onSelectionChanged?(sel.bounds)
+        } else {
+            selectionOverlayImage = nil
+            stopAntsTimer()
+            onSelectionChanged?(nil)
+        }
+        needsDisplay = true
+    }
+
+    private func startAntsTimerIfNeeded() {
+        guard antsTimer == nil else { return }
+        antsTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self, let sel = self.document?.selection, !sel.isEmpty else {
+                self?.stopAntsTimer()
+                return
+            }
+            self.antsPhase = (self.antsPhase + 2) % 8
+            self.selectionOverlayImage = sel.makeOutlineOverlay(phase: self.antsPhase)
+            self.setNeedsDisplayInImageRect(sel.bounds.insetBy(dx: -2, dy: -2))
+        }
+    }
+
+    private func stopAntsTimer() {
+        antsTimer?.invalidate()
+        antsTimer = nil
     }
 
     /// Re-composites ONLY `imageRect` (top-left image coordinates) into `compositeContext`
@@ -290,6 +336,26 @@ final class CanvasView: NSView {
             return
         }
 
+        if event.keyCode == 53 { // Escape -> Deselect
+            if let doc = document, doc.selection != nil {
+                doc.selection = nil
+                refreshSelectionOverlay()
+                return
+            }
+        }
+
+        if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Forward Delete -> Clear selection
+            if let doc = document, let sel = doc.selection, !sel.isEmpty, let layer = doc.activeLayer {
+                let dirty = sel.clearSelectedPixels(on: layer)
+                if !dirty.isEmpty {
+                    doc.isDirty = true
+                    recomposite(in: dirty)
+                    onDocumentEdited?()
+                }
+                return
+            }
+        }
+
         // Ignore single-key shortcuts when Command/Control is held
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            let chars = event.charactersIgnoringModifiers?.lowercased(),
@@ -428,7 +494,13 @@ final class CanvasView: NSView {
 
         case .bucketFill:
             guard let layer = doc.activeLayer, layer.isVisible else { return }
-            let dirty = DrawingEngine.floodFill(on: layer, at: imgPt, color: activeColor, tolerance: state.tolerance)
+            let dirty = DrawingEngine.floodFill(
+                on: layer,
+                at: imgPt,
+                color: activeColor,
+                tolerance: state.tolerance,
+                selection: doc.selection
+            )
             if !dirty.isEmpty {
                 doc.isDirty = true
                 recomposite(in: dirty)
@@ -442,7 +514,14 @@ final class CanvasView: NSView {
             let pressure: CGFloat = event.pressure > 0 ? CGFloat(event.pressure) : 1.0
             let dirty: CGRect
             if state.activeTool == .pencil {
-                dirty = DrawingEngine.drawPencilSegment(on: layer, from: imgPt, to: imgPt, color: activeColor, size: state.brushSize)
+                dirty = DrawingEngine.drawPencilSegment(
+                    on: layer,
+                    from: imgPt,
+                    to: imgPt,
+                    color: activeColor,
+                    size: state.brushSize,
+                    selection: doc.selection
+                )
             } else {
                 dirty = DrawingEngine.drawBrushSegment(
                     on: layer,
@@ -454,7 +533,8 @@ final class CanvasView: NSView {
                     antialiasing: state.antialiasing,
                     blendMode: state.blendMode,
                     isEraser: state.activeTool == .eraser,
-                    pressure: pressure
+                    pressure: pressure,
+                    selection: doc.selection
                 )
             }
             doc.isDirty = true
@@ -470,6 +550,35 @@ final class CanvasView: NSView {
         case .text:
             guard let layer = doc.activeLayer, layer.isVisible else { return }
             promptAndDrawText(on: layer, doc: doc, at: imgPt, color: activeColor, state: state)
+
+        case .rectSelect, .ellipseSelect:
+            isDrawing = true
+            shapeStartPoint = imgPt
+            shapeCurrentPoint = imgPt
+            needsDisplay = true
+
+        case .lassoSelect:
+            isDrawing = true
+            lassoPoints = [imgPt]
+            needsDisplay = true
+
+        case .magicWand:
+            guard let layer = doc.activeLayer else { return }
+            let mask = SelectionMask.makeMagicWand(on: layer, at: imgPt, tolerance: state.tolerance)
+            doc.selection = mask.isEmpty ? nil : mask
+            refreshSelectionOverlay()
+
+        case .move:
+            guard let sel = doc.selection, !sel.isEmpty, let layer = doc.activeLayer else { return }
+            isDrawing = true
+            moveStartImagePoint = imgPt
+            moveDelta = .zero
+            moveMaskOnly = event.modifierFlags.contains(.option)
+            if !moveMaskOnly {
+                floatingPixelsImage = sel.extractPixels(from: layer, clearSource: true)
+                recomposite(in: sel.bounds)
+            }
+            needsDisplay = true
 
         default:
             break
@@ -500,7 +609,14 @@ final class CanvasView: NSView {
             let pressure: CGFloat = event.pressure > 0 ? CGFloat(event.pressure) : 1.0
             let dirty: CGRect
             if state.activeTool == .pencil {
-                dirty = DrawingEngine.drawPencilSegment(on: layer, from: prev, to: imgPt, color: activeColor, size: state.brushSize)
+                dirty = DrawingEngine.drawPencilSegment(
+                    on: layer,
+                    from: prev,
+                    to: imgPt,
+                    color: activeColor,
+                    size: state.brushSize,
+                    selection: doc.selection
+                )
             } else {
                 dirty = DrawingEngine.drawBrushSegment(
                     on: layer,
@@ -512,13 +628,14 @@ final class CanvasView: NSView {
                     antialiasing: state.antialiasing,
                     blendMode: state.blendMode,
                     isEraser: state.activeTool == .eraser,
-                    pressure: pressure
+                    pressure: pressure,
+                    selection: doc.selection
                 )
             }
             lastImagePoint = imgPt
             recomposite(in: dirty)
 
-        case .line, .rectangle, .ellipse:
+        case .line, .rectangle, .ellipse, .rectSelect, .ellipseSelect:
             if let start = shapeStartPoint {
                 shapeCurrentPoint = constrainShapePoint(
                     start: start,
@@ -526,6 +643,18 @@ final class CanvasView: NSView {
                     tool: state.activeTool,
                     shiftHeld: event.modifierFlags.contains(.shift)
                 )
+                needsDisplay = true
+            }
+
+        case .lassoSelect:
+            if let last = lassoPoints.last, hypot(imgPt.x - last.x, imgPt.y - last.y) >= 2.0 {
+                lassoPoints.append(imgPt)
+                needsDisplay = true
+            }
+
+        case .move:
+            if let start = moveStartImagePoint {
+                moveDelta = CGPoint(x: round(imgPt.x - start.x), y: round(imgPt.y - start.y))
                 needsDisplay = true
             }
 
@@ -563,7 +692,8 @@ final class CanvasView: NSView {
                     fillColor: effectiveFill,
                     lineWidth: state.brushSize,
                     fillMode: state.fillMode,
-                    antialiasing: state.antialiasing
+                    antialiasing: state.antialiasing,
+                    selection: doc.selection
                 )
                 doc.isDirty = true
                 shapeStartPoint = nil
@@ -572,6 +702,59 @@ final class CanvasView: NSView {
                 needsDisplay = true
                 onDocumentEdited?()
             }
+
+        case .rectSelect, .ellipseSelect:
+            if let start = shapeStartPoint, let end = shapeCurrentPoint {
+                let rect = CGRect(
+                    x: min(start.x, end.x),
+                    y: min(start.y, end.y),
+                    width: abs(end.x - start.x),
+                    height: abs(end.y - start.y)
+                )
+                if rect.width >= 2 && rect.height >= 2 {
+                    doc.selection = (state.activeTool == .rectSelect)
+                        ? SelectionMask.makeRect(width: doc.width, height: doc.height, rect: rect)
+                        : SelectionMask.makeEllipse(width: doc.width, height: doc.height, rect: rect)
+                } else {
+                    doc.selection = nil
+                }
+                shapeStartPoint = nil
+                shapeCurrentPoint = nil
+                refreshSelectionOverlay()
+            }
+
+        case .lassoSelect:
+            if lassoPoints.count >= 3 {
+                let mask = SelectionMask.makeLasso(width: doc.width, height: doc.height, points: lassoPoints)
+                doc.selection = mask.isEmpty ? nil : mask
+            } else {
+                doc.selection = nil
+            }
+            lassoPoints.removeAll()
+            refreshSelectionOverlay()
+
+        case .move:
+            let dx = Int(moveDelta.x)
+            let dy = Int(moveDelta.y)
+            if let floating = floatingPixelsImage, let layer = doc.activeLayer {
+                // Stamp lifted pixels at their new offset (CG y is inverted vs top-left dy)
+                let ctx = layer.context
+                ctx.saveGState()
+                let drawRect = CGRect(x: CGFloat(dx), y: CGFloat(-dy), width: CGFloat(doc.width), height: CGFloat(doc.height))
+                ctx.draw(floating, in: drawRect)
+                ctx.restoreGState()
+                doc.isDirty = true
+                floatingPixelsImage = nil
+            }
+            if let sel = doc.selection {
+                sel.offset(dx: dx, dy: dy)
+                if sel.isEmpty { doc.selection = nil }
+            }
+            moveStartImagePoint = nil
+            moveDelta = .zero
+            moveMaskOnly = false
+            rebuildComposite()
+            onDocumentEdited?()
 
         default:
             break
@@ -623,7 +806,8 @@ final class CanvasView: NSView {
             color: color,
             fontSize: state.fontSize,
             bold: state.isBold,
-            italic: state.isItalic
+            italic: state.isItalic,
+            selection: doc.selection
         )
         if !dirty.isEmpty {
             doc.isDirty = true
@@ -682,9 +866,42 @@ final class CanvasView: NSView {
         ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
         ctx.draw(image, in: destRect)
 
-        // Live shape preview overlay while dragging
-        if isDrawing, let start = shapeStartPoint, let end = shapeCurrentPoint, let state = toolState {
-            drawShapePreview(in: ctx, start: start, end: end, state: state)
+        // Floating moved pixels preview during Move Selection drag
+        if let floating = floatingPixelsImage {
+            let shiftedRect = CGRect(
+                x: destRect.minX + moveDelta.x * zoom,
+                y: destRect.minY - moveDelta.y * zoom,
+                width: destRect.width,
+                height: destRect.height
+            )
+            ctx.draw(floating, in: shiftedRect)
+        }
+
+        // Active selection marching-ants overlay
+        if let selImg = selectionOverlayImage {
+            let selRect = CGRect(
+                x: destRect.minX + moveDelta.x * zoom,
+                y: destRect.minY - moveDelta.y * zoom,
+                width: destRect.width,
+                height: destRect.height
+            )
+            ctx.saveGState()
+            ctx.interpolationQuality = .none
+            ctx.draw(selImg, in: selRect)
+            ctx.restoreGState()
+        }
+
+        // Live shape or selection preview overlay while dragging
+        if isDrawing, let state = toolState {
+            if let start = shapeStartPoint, let end = shapeCurrentPoint {
+                if state.activeTool == .rectSelect || state.activeTool == .ellipseSelect {
+                    drawSelectionPreview(in: ctx, start: start, end: end, isEllipse: state.activeTool == .ellipseSelect)
+                } else {
+                    drawShapePreview(in: ctx, start: start, end: end, state: state)
+                }
+            } else if state.activeTool == .lassoSelect, lassoPoints.count >= 2 {
+                drawLassoPreview(in: ctx, points: lassoPoints)
+            }
         }
 
         // Pixel grid at high zoom
@@ -728,6 +945,43 @@ final class CanvasView: NSView {
         default:
             break
         }
+        ctx.restoreGState()
+    }
+
+    private func drawSelectionPreview(in ctx: CGContext, start: CGPoint, end: CGPoint, isEllipse: Bool) {
+        let p0 = convertImagePointToView(start)
+        let p1 = convertImagePointToView(end)
+        let rect = CGRect(x: min(p0.x, p1.x), y: min(p0.y, p1.y), width: abs(p1.x - p0.x), height: abs(p1.y - p0.y))
+
+        ctx.saveGState()
+        ctx.setLineWidth(1.0)
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        if isEllipse { ctx.strokeEllipse(in: rect) } else { ctx.stroke(rect) }
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.setLineDash(phase: 0, lengths: [4, 4])
+        if isEllipse { ctx.strokeEllipse(in: rect) } else { ctx.stroke(rect) }
+        ctx.restoreGState()
+    }
+
+    private func drawLassoPreview(in ctx: CGContext, points: [CGPoint]) {
+        ctx.saveGState()
+        ctx.setLineWidth(1.0)
+        ctx.beginPath()
+        ctx.move(to: convertImagePointToView(points[0]))
+        for pt in points.dropFirst() {
+            ctx.addLine(to: convertImagePointToView(pt))
+        }
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.strokePath()
+
+        ctx.beginPath()
+        ctx.move(to: convertImagePointToView(points[0]))
+        for pt in points.dropFirst() {
+            ctx.addLine(to: convertImagePointToView(pt))
+        }
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.setLineDash(phase: 0, lengths: [4, 4])
+        ctx.strokePath()
         ctx.restoreGState()
     }
 
