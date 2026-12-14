@@ -68,7 +68,146 @@ enum Effects {
         return Adjustments.ciContext.createCGImage(out, from: input.extent)
     }
 
+    // MARK: - Additional Paint.NET Effects (Blurs, Distort, Noise, Photo, Artistic, Stylize)
+
+    static func applyBoxBlur(to image: CGImage, radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIBoxBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyMotionBlur(to image: CGImage, radius: CGFloat, angleDegrees: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIMotionBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        filter.setValue(angleDegrees * .pi / 180.0, forKey: kCIInputAngleKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyZoomBlur(to image: CGImage, amount: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIZoomBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: input.extent.midX, y: input.extent.midY), forKey: kCIInputCenterKey)
+        filter.setValue(amount, forKey: "inputAmount")
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyUnfocus(to image: CGImage, radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIDiscBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyBulge(to image: CGImage, radius: CGFloat, scale: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIBumpDistortion") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: input.extent.midX, y: input.extent.midY), forKey: kCIInputCenterKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        filter.setValue(scale, forKey: kCIInputScaleKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyCrystallize(to image: CGImage, radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CICrystallize") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(max(1.0, radius), forKey: kCIInputRadiusKey)
+        filter.setValue(CIVector(x: input.extent.midX, y: input.extent.midY), forKey: kCIInputCenterKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyTwist(to image: CGImage, radius: CGFloat, angleDegrees: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CITwirlDistortion") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: input.extent.midX, y: input.extent.midY), forKey: kCIInputCenterKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        filter.setValue(angleDegrees * .pi / 180.0, forKey: kCIInputAngleKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyMedian(to image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIMedianFilter") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyReduceNoise(to image: CGImage, noiseLevel: CGFloat, sharpness: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CINoiseReduction") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(noiseLevel, forKey: "inputNoiseLevel")
+        filter.setValue(sharpness, forKey: kCIInputSharpnessKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyGlow(to image: CGImage, radius: CGFloat, intensity: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIBloom") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        filter.setValue(intensity, forKey: kCIInputIntensityKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyInkSketch(to image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIComicEffect") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyEdgeDetect(to image: CGImage, intensity: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIEdges") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(intensity, forKey: kCIInputIntensityKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyEmboss(to image: CGImage, strength: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIConvolution3X3") else { return nil }
+        let s = strength
+        let weights = CIVector(values: [-2*s, -s, 0, -s, 1, s, 0, s, 2*s], count: 9)
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(weights, forKey: "inputWeights")
+        filter.setValue(0.5, forKey: "inputBias")
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyOutline(to image: CGImage, radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIEdgeWork") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(max(0.5, radius), forKey: kCIInputRadiusKey)
+        guard let out = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return Adjustments.ciContext.createCGImage(out, from: input.extent)
+    }
+
     /// Runs an effect dialog with off-main-thread rendering, a live spinner, and instant cancel restore.
+    /// Passes the applied parameter values to `onApplied` so Repeat Last Effect (⌘F) can replay them.
     static func runAsyncDialog(
         title: String,
         params: [SliderParam],
@@ -76,7 +215,7 @@ enum Effects {
         layer: Layer,
         canvasView: CanvasView,
         transform: @escaping ([Double], CGImage) -> CGImage?,
-        onApplied: @escaping () -> Void
+        onApplied: @escaping ([Double]) -> Void
     ) {
         guard let original = layer.makeImage() else { return }
         let selection = document.selection
@@ -95,10 +234,10 @@ enum Effects {
                 layer.draw(image: original)
                 canvasView.rebuildComposite()
             },
-            onApply: {
+            onApply: { finalVals in
                 layer.markPixelsModified()
                 document.recordHistory(title)
-                onApplied()
+                onApplied(finalVals)
             }
         )
         panel.runModal()
@@ -115,7 +254,7 @@ private final class AsyncEffectPanel: NSObject {
     private let transform: ([Double], CGImage) -> CGImage?
     private let onRendered: (CGImage) -> Void
     private let onCancel: () -> Void
-    private let onApply: () -> Void
+    private let onApply: ([Double]) -> Void
 
     private var valueLabels: [NSTextField] = []
     private let spinner = NSProgressIndicator()
@@ -129,7 +268,7 @@ private final class AsyncEffectPanel: NSObject {
         transform: @escaping ([Double], CGImage) -> CGImage?,
         onRendered: @escaping (CGImage) -> Void,
         onCancel: @escaping () -> Void,
-        onApply: @escaping () -> Void
+        onApply: @escaping ([Double]) -> Void
     ) {
         self.title = title
         self.params = params
@@ -197,7 +336,7 @@ private final class AsyncEffectPanel: NSObject {
             if let finalImg = transform(values, original) {
                 onRendered(finalImg)
             }
-            onApply()
+            onApply(values)
         } else {
             generation += 1
             onCancel()

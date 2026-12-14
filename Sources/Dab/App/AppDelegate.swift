@@ -2,12 +2,17 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
+    private var repeatEffectMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
 
         let controller = MainWindowController()
         mainWindowController = controller
+        controller.onLastEffectChanged = { [weak self] title in
+            self?.repeatEffectMenuItem?.title = "Repeat \(title)"
+            self?.repeatEffectMenuItem?.isEnabled = true
+        }
 
         // Start with a blank 1920x1080 document so the user can draw immediately
         controller.addDocument(DabDocument.makeBlank(title: "Untitled 1"))
@@ -151,14 +156,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         adjMenuItem.submenu = adjMenu
         mainMenu.addItem(adjMenuItem)
 
-        // Effects Menu
+        // Effects Menu (Paint.NET submenus + Repeat Last Effect ⌘F)
         let fxMenuItem = NSMenuItem()
         let fxMenu = NSMenu(title: "Effects")
-        fxMenu.addItem(withTitle: "Gaussian Blur…", action: #selector(gaussianBlur(_:)), keyEquivalent: "")
-        fxMenu.addItem(withTitle: "Sharpen…", action: #selector(sharpen(_:)), keyEquivalent: "")
-        fxMenu.addItem(withTitle: "Add Noise…", action: #selector(addNoise(_:)), keyEquivalent: "")
-        fxMenu.addItem(withTitle: "Pixelate…", action: #selector(pixelate(_:)), keyEquivalent: "")
-        fxMenu.addItem(withTitle: "Vignette…", action: #selector(vignette(_:)), keyEquivalent: "")
+        let repeatItem = fxMenu.addItem(withTitle: "Repeat Last Effect", action: #selector(repeatLastEffect(_:)), keyEquivalent: "f")
+        repeatItem.isEnabled = false
+        repeatEffectMenuItem = repeatItem
+        fxMenu.addItem(.separator())
+
+        let artisticMenu = NSMenu(title: "Artistic")
+        artisticMenu.addItem(withTitle: "Ink Sketch", action: #selector(inkSketch(_:)), keyEquivalent: "")
+        let artisticItem = NSMenuItem(title: "Artistic", action: nil, keyEquivalent: "")
+        artisticItem.submenu = artisticMenu
+        fxMenu.addItem(artisticItem)
+
+        let blursMenu = NSMenu(title: "Blurs")
+        blursMenu.addItem(withTitle: "Box Blur…", action: #selector(boxBlur(_:)), keyEquivalent: "")
+        blursMenu.addItem(withTitle: "Gaussian Blur…", action: #selector(gaussianBlur(_:)), keyEquivalent: "")
+        blursMenu.addItem(withTitle: "Motion Blur…", action: #selector(motionBlur(_:)), keyEquivalent: "")
+        blursMenu.addItem(withTitle: "Unfocus…", action: #selector(unfocus(_:)), keyEquivalent: "")
+        blursMenu.addItem(withTitle: "Zoom Blur…", action: #selector(zoomBlur(_:)), keyEquivalent: "")
+        let blursItem = NSMenuItem(title: "Blurs", action: nil, keyEquivalent: "")
+        blursItem.submenu = blursMenu
+        fxMenu.addItem(blursItem)
+
+        let distortMenu = NSMenu(title: "Distort")
+        distortMenu.addItem(withTitle: "Bulge…", action: #selector(bulge(_:)), keyEquivalent: "")
+        distortMenu.addItem(withTitle: "Crystallize…", action: #selector(crystallize(_:)), keyEquivalent: "")
+        distortMenu.addItem(withTitle: "Pixelate…", action: #selector(pixelate(_:)), keyEquivalent: "")
+        distortMenu.addItem(withTitle: "Twist…", action: #selector(twist(_:)), keyEquivalent: "")
+        let distortItem = NSMenuItem(title: "Distort", action: nil, keyEquivalent: "")
+        distortItem.submenu = distortMenu
+        fxMenu.addItem(distortItem)
+
+        let noiseMenu = NSMenu(title: "Noise")
+        noiseMenu.addItem(withTitle: "Add Noise…", action: #selector(addNoise(_:)), keyEquivalent: "")
+        noiseMenu.addItem(withTitle: "Median", action: #selector(median(_:)), keyEquivalent: "")
+        noiseMenu.addItem(withTitle: "Reduce Noise…", action: #selector(reduceNoise(_:)), keyEquivalent: "")
+        let noiseItem = NSMenuItem(title: "Noise", action: nil, keyEquivalent: "")
+        noiseItem.submenu = noiseMenu
+        fxMenu.addItem(noiseItem)
+
+        let photoMenu = NSMenu(title: "Photo")
+        photoMenu.addItem(withTitle: "Glow…", action: #selector(glow(_:)), keyEquivalent: "")
+        photoMenu.addItem(withTitle: "Sharpen…", action: #selector(sharpen(_:)), keyEquivalent: "")
+        photoMenu.addItem(withTitle: "Vignette…", action: #selector(vignette(_:)), keyEquivalent: "")
+        let photoItem = NSMenuItem(title: "Photo", action: nil, keyEquivalent: "")
+        photoItem.submenu = photoMenu
+        fxMenu.addItem(photoItem)
+
+        let stylizeMenu = NSMenu(title: "Stylize")
+        stylizeMenu.addItem(withTitle: "Edge Detect…", action: #selector(edgeDetect(_:)), keyEquivalent: "")
+        stylizeMenu.addItem(withTitle: "Emboss…", action: #selector(emboss(_:)), keyEquivalent: "")
+        stylizeMenu.addItem(withTitle: "Outline…", action: #selector(outline(_:)), keyEquivalent: "")
+        let stylizeItem = NSMenuItem(title: "Stylize", action: nil, keyEquivalent: "")
+        stylizeItem.submenu = stylizeMenu
+        fxMenu.addItem(stylizeItem)
+
         fxMenuItem.submenu = fxMenu
         mainMenu.addItem(fxMenuItem)
 
@@ -373,6 +427,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func vignette(_ sender: Any?) {
         mainWindowController?.vignetteAction(sender)
     }
+
+    @objc private func repeatLastEffect(_ sender: Any?) {
+        mainWindowController?.repeatLastEffectAction(sender)
+    }
+
+    @objc private func boxBlur(_ sender: Any?) { mainWindowController?.boxBlurAction(sender) }
+    @objc private func motionBlur(_ sender: Any?) { mainWindowController?.motionBlurAction(sender) }
+    @objc private func zoomBlur(_ sender: Any?) { mainWindowController?.zoomBlurAction(sender) }
+    @objc private func unfocus(_ sender: Any?) { mainWindowController?.unfocusAction(sender) }
+    @objc private func bulge(_ sender: Any?) { mainWindowController?.bulgeAction(sender) }
+    @objc private func crystallize(_ sender: Any?) { mainWindowController?.crystallizeAction(sender) }
+    @objc private func twist(_ sender: Any?) { mainWindowController?.twistAction(sender) }
+    @objc private func median(_ sender: Any?) { mainWindowController?.medianAction(sender) }
+    @objc private func reduceNoise(_ sender: Any?) { mainWindowController?.reduceNoiseAction(sender) }
+    @objc private func glow(_ sender: Any?) { mainWindowController?.glowAction(sender) }
+    @objc private func inkSketch(_ sender: Any?) { mainWindowController?.inkSketchAction(sender) }
+    @objc private func edgeDetect(_ sender: Any?) { mainWindowController?.edgeDetectAction(sender) }
+    @objc private func emboss(_ sender: Any?) { mainWindowController?.embossAction(sender) }
+    @objc private func outline(_ sender: Any?) { mainWindowController?.outlineAction(sender) }
 
     @objc private func resizeImage(_ sender: Any?) {
         mainWindowController?.resizeImageAction(sender)

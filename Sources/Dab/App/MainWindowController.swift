@@ -716,7 +716,11 @@ final class MainWindowController: NSWindowController {
         }
     }
 
-    // MARK: - Effects (Step 8)
+    private var lastEffectTitle: String?
+    private var lastEffectApply: ((CGImage) -> CGImage?)?
+    var onLastEffectChanged: ((String) -> Void)?
+
+    // MARK: - Effects (Step 8 & Phase 6)
 
     private func runAsyncEffect(
         title: String,
@@ -731,12 +735,111 @@ final class MainWindowController: NSWindowController {
             layer: layer,
             canvasView: canvasView,
             transform: transform
-        ) { [weak self] in
+        ) { [weak self] finalVals in
             guard let self else { return }
+            self.lastEffectTitle = title
+            self.lastEffectApply = { img in transform(finalVals, img) }
+            self.onLastEffectChanged?(title)
             self.layersPanel.reload()
             self.historyPanel.reload()
             self.rebuildTabs()
         }
+    }
+
+    @objc func repeatLastEffectAction(_ sender: Any?) {
+        guard let title = lastEffectTitle, let apply = lastEffectApply else { return }
+        runInstantFilter(label: "Repeat \(title)", transform: apply)
+    }
+
+    @objc func boxBlurAction(_ sender: Any?) {
+        runAsyncEffect(title: "Box Blur", params: [
+            SliderParam(name: "Radius:", min: 1, max: 60, initial: 6) { String(format: "%.0f px", $0) }
+        ]) { vals, img in Effects.applyBoxBlur(to: img, radius: CGFloat(vals[0])) }
+    }
+
+    @objc func motionBlurAction(_ sender: Any?) {
+        runAsyncEffect(title: "Motion Blur", params: [
+            SliderParam(name: "Distance:", min: 1, max: 80, initial: 15) { String(format: "%.0f px", $0) },
+            SliderParam(name: "Angle:", min: -180, max: 180, initial: 0) { String(format: "%.0f°", $0) }
+        ]) { vals, img in Effects.applyMotionBlur(to: img, radius: CGFloat(vals[0]), angleDegrees: CGFloat(vals[1])) }
+    }
+
+    @objc func zoomBlurAction(_ sender: Any?) {
+        runAsyncEffect(title: "Zoom Blur", params: [
+            SliderParam(name: "Amount:", min: 0, max: 60, initial: 15) { String(format: "%.0f", $0) }
+        ]) { vals, img in Effects.applyZoomBlur(to: img, amount: CGFloat(vals[0])) }
+    }
+
+    @objc func unfocusAction(_ sender: Any?) {
+        runAsyncEffect(title: "Unfocus", params: [
+            SliderParam(name: "Radius:", min: 1, max: 40, initial: 6) { String(format: "%.0f px", $0) }
+        ]) { vals, img in Effects.applyUnfocus(to: img, radius: CGFloat(vals[0])) }
+    }
+
+    @objc func bulgeAction(_ sender: Any?) {
+        runAsyncEffect(title: "Bulge", params: [
+            SliderParam(name: "Radius:", min: 20, max: 1000, initial: 300) { String(format: "%.0f px", $0) },
+            SliderParam(name: "Scale:", min: -1.0, max: 1.0, initial: 0.5) { String(format: "%+.2f", $0) }
+        ]) { vals, img in Effects.applyBulge(to: img, radius: CGFloat(vals[0]), scale: CGFloat(vals[1])) }
+    }
+
+    @objc func crystallizeAction(_ sender: Any?) {
+        runAsyncEffect(title: "Crystallize", params: [
+            SliderParam(name: "Cell Size:", min: 2, max: 100, initial: 18) { String(format: "%.0f px", $0) }
+        ]) { vals, img in Effects.applyCrystallize(to: img, radius: CGFloat(vals[0])) }
+    }
+
+    @objc func twistAction(_ sender: Any?) {
+        runAsyncEffect(title: "Twist", params: [
+            SliderParam(name: "Radius:", min: 20, max: 1000, initial: 300) { String(format: "%.0f px", $0) },
+            SliderParam(name: "Angle:", min: -360, max: 360, initial: 90) { String(format: "%.0f°", $0) }
+        ]) { vals, img in Effects.applyTwist(to: img, radius: CGFloat(vals[0]), angleDegrees: CGFloat(vals[1])) }
+    }
+
+    @objc func medianAction(_ sender: Any?) {
+        lastEffectTitle = "Median"
+        lastEffectApply = { Effects.applyMedian(to: $0) }
+        onLastEffectChanged?("Median")
+        runInstantFilter(label: "Median") { Effects.applyMedian(to: $0) }
+    }
+
+    @objc func reduceNoiseAction(_ sender: Any?) {
+        runAsyncEffect(title: "Reduce Noise", params: [
+            SliderParam(name: "Strength:", min: 0.0, max: 0.1, initial: 0.02) { String(format: "%.3f", $0) },
+            SliderParam(name: "Sharpness:", min: 0.0, max: 2.0, initial: 0.4) { String(format: "%.2f", $0) }
+        ]) { vals, img in Effects.applyReduceNoise(to: img, noiseLevel: CGFloat(vals[0]), sharpness: CGFloat(vals[1])) }
+    }
+
+    @objc func glowAction(_ sender: Any?) {
+        runAsyncEffect(title: "Glow", params: [
+            SliderParam(name: "Radius:", min: 1, max: 40, initial: 10) { String(format: "%.0f px", $0) },
+            SliderParam(name: "Intensity:", min: 0.0, max: 2.0, initial: 0.7) { String(format: "%.2f", $0) }
+        ]) { vals, img in Effects.applyGlow(to: img, radius: CGFloat(vals[0]), intensity: CGFloat(vals[1])) }
+    }
+
+    @objc func inkSketchAction(_ sender: Any?) {
+        lastEffectTitle = "Ink Sketch"
+        lastEffectApply = { Effects.applyInkSketch(to: $0) }
+        onLastEffectChanged?("Ink Sketch")
+        runInstantFilter(label: "Ink Sketch") { Effects.applyInkSketch(to: $0) }
+    }
+
+    @objc func edgeDetectAction(_ sender: Any?) {
+        runAsyncEffect(title: "Edge Detect", params: [
+            SliderParam(name: "Intensity:", min: 0.5, max: 10.0, initial: 3.0) { String(format: "%.1f", $0) }
+        ]) { vals, img in Effects.applyEdgeDetect(to: img, intensity: CGFloat(vals[0])) }
+    }
+
+    @objc func embossAction(_ sender: Any?) {
+        runAsyncEffect(title: "Emboss", params: [
+            SliderParam(name: "Strength:", min: 0.2, max: 3.0, initial: 1.0) { String(format: "%.1f", $0) }
+        ]) { vals, img in Effects.applyEmboss(to: img, strength: CGFloat(vals[0])) }
+    }
+
+    @objc func outlineAction(_ sender: Any?) {
+        runAsyncEffect(title: "Outline", params: [
+            SliderParam(name: "Radius:", min: 0.5, max: 10.0, initial: 3.0) { String(format: "%.1f px", $0) }
+        ]) { vals, img in Effects.applyOutline(to: img, radius: CGFloat(vals[0])) }
     }
 
     @objc func gaussianBlurAction(_ sender: Any?) {
