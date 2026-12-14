@@ -154,6 +154,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.addItem(.separator())
         let gridItem = viewMenu.addItem(withTitle: "Show Pixel Grid", action: #selector(togglePixelGrid(_:)), keyEquivalent: "'")
         gridItem.state = .on
+        let rulerItem = viewMenu.addItem(withTitle: "Show Rulers", action: #selector(toggleRulers(_:)), keyEquivalent: "u")
+        rulerItem.keyEquivalentModifierMask = [.command, .shift]
+        rulerItem.state = .on
+        let snapItem = viewMenu.addItem(withTitle: "Snap to Edges & Center", action: #selector(toggleSnap(_:)), keyEquivalent: ";")
+        snapItem.state = .on
         viewMenuItem.submenu = viewMenu
         mainMenu.addItem(viewMenuItem)
 
@@ -209,6 +214,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePixelGrid(_ sender: Any?) {
         mainWindowController?.togglePixelGridAction(sender)
+    }
+
+    @objc private func toggleRulers(_ sender: Any?) {
+        mainWindowController?.toggleRulersAction(sender)
+    }
+
+    @objc private func toggleSnap(_ sender: Any?) {
+        mainWindowController?.toggleSnapAction(sender)
     }
 
     @objc private func addLayer(_ sender: Any?) {

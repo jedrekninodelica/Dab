@@ -11,6 +11,12 @@ final class MainWindowController: NSWindowController {
     private lazy var toolsPanel = ToolsPanel(toolState: toolState)
     private lazy var colorsPanel = ColorsPanel(toolState: toolState)
     private let canvasView = CanvasView()
+    private let hRuler = RulerView(orientation: .horizontal)
+    private let vRuler = RulerView(orientation: .vertical)
+    private let rulerCorner = NSView()
+    private var hRulerHeightConstraint: NSLayoutConstraint!
+    private var vRulerWidthConstraint: NSLayoutConstraint!
+    private var showRulers = true
     private let layersPanel = LayersPanel()
     private let historyPanel = HistoryPanel()
     private let statusLeftLabel = NSTextField(labelWithString: "")
@@ -54,10 +60,10 @@ final class MainWindowController: NSWindowController {
         // 1. Top Tool Options Bar
         toolOptionsBar.translatesAutoresizingMaskIntoConstraints = false
 
-        // 2. Document Tab Strip
-        let tabBar = makeChromeBar(height: 28)
+        // 2. Document Tab Strip (Paint.NET thumbnail tabs)
+        let tabBar = makeChromeBar(height: 36)
         tabStack.orientation = .horizontal
-        tabStack.spacing = 4
+        tabStack.spacing = 6
         tabStack.alignment = .centerY
         tabStack.translatesAutoresizingMaskIntoConstraints = false
         tabBar.addSubview(tabStack)
@@ -103,8 +109,13 @@ final class MainWindowController: NSWindowController {
         rightSidebar.addArrangedSubview(historyPanel)
         rightSidebar.addArrangedSubview(colorsPanel)
 
-        // 5. Center Canvas
+        // 5. Center Canvas + Rulers
         canvasView.translatesAutoresizingMaskIntoConstraints = false
+        hRuler.translatesAutoresizingMaskIntoConstraints = false
+        vRuler.translatesAutoresizingMaskIntoConstraints = false
+        rulerCorner.translatesAutoresizingMaskIntoConstraints = false
+        rulerCorner.wantsLayer = true
+        rulerCorner.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
 
         // 6. Bottom Status Bar
         let statusBar = makeChromeBar(height: 24)
@@ -164,9 +175,12 @@ final class MainWindowController: NSWindowController {
         let sepRight = makeVerticalSeparator()
 
         // Add canvasView FIRST (lowest z-order) so chrome panels always sit cleanly above it
-        for v in [canvasView, toolOptionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, sepRight, rightSidebar, sepBottom, statusBar] {
+        for v in [canvasView, rulerCorner, hRuler, vRuler, toolOptionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, sepRight, rightSidebar, sepBottom, statusBar] {
             root.addSubview(v)
         }
+
+        hRulerHeightConstraint = hRuler.heightAnchor.constraint(equalToConstant: RulerView.thickness)
+        vRulerWidthConstraint = vRuler.widthAnchor.constraint(equalToConstant: RulerView.thickness)
 
         NSLayoutConstraint.activate([
             toolOptionsBar.topAnchor.constraint(equalTo: root.topAnchor),
@@ -210,9 +224,24 @@ final class MainWindowController: NSWindowController {
             sepRight.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
             sepRight.trailingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
 
-            canvasView.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            rulerCorner.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            rulerCorner.leadingAnchor.constraint(equalTo: sepLeft.trailingAnchor),
+            rulerCorner.widthAnchor.constraint(equalTo: vRuler.widthAnchor),
+            rulerCorner.heightAnchor.constraint(equalTo: hRuler.heightAnchor),
+
+            hRuler.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            hRuler.leadingAnchor.constraint(equalTo: rulerCorner.trailingAnchor),
+            hRuler.trailingAnchor.constraint(equalTo: sepRight.leadingAnchor),
+            hRulerHeightConstraint,
+
+            vRuler.topAnchor.constraint(equalTo: rulerCorner.bottomAnchor),
+            vRuler.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            vRuler.leadingAnchor.constraint(equalTo: sepLeft.trailingAnchor),
+            vRulerWidthConstraint,
+
+            canvasView.topAnchor.constraint(equalTo: hRuler.bottomAnchor),
             canvasView.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
-            canvasView.leadingAnchor.constraint(equalTo: sepLeft.trailingAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: vRuler.trailingAnchor),
             canvasView.trailingAnchor.constraint(equalTo: sepRight.leadingAnchor)
         ])
     }
@@ -326,9 +355,20 @@ final class MainWindowController: NSWindowController {
             guard let self else { return }
             if let pt {
                 self.statusCursorLabel.stringValue = "X: \(Int(pt.x))  Y: \(Int(pt.y))"
+                self.hRuler.cursorImageCoord = pt.x
+                self.vRuler.cursorImageCoord = pt.y
             } else {
                 self.statusCursorLabel.stringValue = ""
+                self.hRuler.cursorImageCoord = nil
+                self.vRuler.cursorImageCoord = nil
             }
+        }
+        canvasView.onViewportChanged = { [weak self] docViewRect, zoom in
+            guard let self else { return }
+            self.hRuler.zoom = zoom
+            self.hRuler.canvasOrigin = docViewRect.minX
+            self.vRuler.zoom = zoom
+            self.vRuler.canvasOrigin = docViewRect.maxY
         }
         canvasView.onDocumentEdited = { [weak self] in
             guard let self else { return }
@@ -348,8 +388,12 @@ final class MainWindowController: NSWindowController {
             guard let self else { return }
             if let bounds, !bounds.isEmpty {
                 self.statusSelectionLabel.stringValue = "Selection: \(Int(bounds.width)) × \(Int(bounds.height))"
+                self.hRuler.selectionRange = (bounds.minX, bounds.maxX)
+                self.vRuler.selectionRange = (bounds.minY, bounds.maxY)
             } else {
                 self.statusSelectionLabel.stringValue = ""
+                self.hRuler.selectionRange = nil
+                self.vRuler.selectionRange = nil
             }
         }
         canvasView.onFilesDropped = { [weak self] urls in
@@ -846,6 +890,25 @@ final class MainWindowController: NSWindowController {
         }
     }
 
+    @objc func toggleRulersAction(_ sender: Any?) {
+        showRulers.toggle()
+        hRulerHeightConstraint.constant = showRulers ? RulerView.thickness : 0
+        vRulerWidthConstraint.constant = showRulers ? RulerView.thickness : 0
+        hRuler.isHidden = !showRulers
+        vRuler.isHidden = !showRulers
+        rulerCorner.isHidden = !showRulers
+        if let item = sender as? NSMenuItem {
+            item.state = showRulers ? .on : .off
+        }
+    }
+
+    @objc func toggleSnapAction(_ sender: Any?) {
+        canvasView.snapEnabled.toggle()
+        if let item = sender as? NSMenuItem {
+            item.state = canvasView.snapEnabled ? .on : .off
+        }
+    }
+
     @objc private func zoomSliderChanged(_ sender: NSSlider) {
         let newZoom = CGFloat(pow(10.0, sender.doubleValue))
         let center = NSPoint(x: canvasView.bounds.midX, y: canvasView.bounds.midY)
@@ -910,18 +973,79 @@ final class MainWindowController: NSWindowController {
         }
 
         for (idx, doc) in documents.enumerated() {
-            let btn = NSButton(title: doc.title + (doc.isDirty ? " •" : ""), target: self, action: #selector(tabClicked(_:)))
-            btn.tag = idx
-            btn.bezelStyle = .recessed
-            btn.setButtonType(.pushOnPushOff)
-            btn.state = (idx == activeIndex) ? .on : .off
-            btn.font = .systemFont(ofSize: 11, weight: idx == activeIndex ? .semibold : .regular)
-            tabStack.addArrangedSubview(btn)
+            let isSelected = (idx == activeIndex)
+            let pill = NSView()
+            pill.translatesAutoresizingMaskIntoConstraints = false
+            pill.wantsLayer = true
+            pill.layer?.cornerRadius = 4
+            pill.layer?.backgroundColor = (isSelected
+                ? NSColor.controlAccentColor.withAlphaComponent(0.18)
+                : NSColor.controlBackgroundColor.withAlphaComponent(0.6)
+            ).cgColor
+            pill.layer?.borderWidth = 1
+            pill.layer?.borderColor = (isSelected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
+
+            // Live tiny document thumbnail
+            let thumbView = NSImageView()
+            thumbView.image = doc.activeLayer?.makeThumbnail(size: NSSize(width: 24, height: 18))
+            thumbView.imageScaling = .scaleAxesIndependently
+            thumbView.translatesAutoresizingMaskIntoConstraints = false
+
+            let titleBtn = NSButton(title: doc.title + (doc.isDirty ? " •" : ""), target: self, action: #selector(tabClicked(_:)))
+            titleBtn.tag = idx
+            titleBtn.isBordered = false
+            titleBtn.font = .systemFont(ofSize: 11, weight: isSelected ? .semibold : .regular)
+            titleBtn.translatesAutoresizingMaskIntoConstraints = false
+
+            let closeBtn = NSButton(title: "×", target: self, action: #selector(tabCloseClicked(_:)))
+            closeBtn.tag = idx
+            closeBtn.isBordered = false
+            closeBtn.font = .systemFont(ofSize: 12, weight: .medium)
+            closeBtn.contentTintColor = .secondaryLabelColor
+            closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+            pill.addSubview(thumbView)
+            pill.addSubview(titleBtn)
+            pill.addSubview(closeBtn)
+            NSLayoutConstraint.activate([
+                pill.heightAnchor.constraint(equalToConstant: 26),
+                thumbView.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 5),
+                thumbView.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+                thumbView.widthAnchor.constraint(equalToConstant: 24),
+                thumbView.heightAnchor.constraint(equalToConstant: 18),
+
+                titleBtn.leadingAnchor.constraint(equalTo: thumbView.trailingAnchor, constant: 5),
+                titleBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+
+                closeBtn.leadingAnchor.constraint(equalTo: titleBtn.trailingAnchor, constant: 4),
+                closeBtn.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -5),
+                closeBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+                closeBtn.widthAnchor.constraint(equalToConstant: 14)
+            ])
+            tabStack.addArrangedSubview(pill)
         }
+
+        // Quick "+" button for a new tab
+        let addBtn = NSButton(title: "+", target: self, action: #selector(newTabClicked(_:)))
+        addBtn.bezelStyle = .recessed
+        addBtn.controlSize = .small
+        addBtn.toolTip = "New Image (⌘N)"
+        tabStack.addArrangedSubview(addBtn)
     }
 
     @objc private func tabClicked(_ sender: NSButton) {
         selectDocument(at: sender.tag)
+    }
+
+    @objc private func tabCloseClicked(_ sender: NSButton) {
+        let idx = sender.tag
+        guard documents.indices.contains(idx) else { return }
+        activeIndex = idx
+        closeActiveTab()
+    }
+
+    @objc private func newTabClicked(_ sender: NSButton) {
+        showNewDocumentDialog()
     }
 
     private func updateStatusBar() {

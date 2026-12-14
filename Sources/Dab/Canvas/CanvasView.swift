@@ -21,6 +21,9 @@ final class CanvasView: NSView {
     var onToolShortcut: ((ToolKind) -> Void)?
     var onSelectionChanged: ((CGRect?) -> Void)?
     var onFilesDropped: (([URL]) -> Void)?
+    var onViewportChanged: ((CGRect, CGFloat) -> Void)?
+
+    var snapEnabled: Bool = true
 
     private(set) var zoom: CGFloat = 1.0 {
         didSet { onZoomChanged?(zoom) }
@@ -63,16 +66,24 @@ final class CanvasView: NSView {
         let image: CGImage
         let originalBounds: CGRect
         var rect: CGRect
+        var rotation: CGFloat = 0 // radians, clockwise in top-left coords
         let historyLabel: String
         let isPaste: Bool
     }
 
     private var floating: FloatingTransform?
     private var activeHandle: ResizeHandle?
+    private var isRotatingFloating = false
+    private var rotationStartAngle: CGFloat = 0
+    private var dragStartRotation: CGFloat = 0
     private var dragStartImagePoint: CGPoint?
     private var dragStartRect: CGRect = .zero
     private var moveMaskOnly: Bool = false
     private var moveDelta: CGPoint = .zero
+
+    // Active snap alignment guide lines (top-left image coords)
+    private var activeVerticalGuides: [CGFloat] = []
+    private var activeHorizontalGuides: [CGFloat] = []
 
     private static let minZoom: CGFloat = 0.05
     private static let maxZoom: CGFloat = 32.0
@@ -153,9 +164,14 @@ final class CanvasView: NSView {
         if oldSize.width > 0, oldSize.height > 0 {
             panOffset.x += (newSize.width - oldSize.width) * 0.5
             panOffset.y += (newSize.height - oldSize.height) * 0.5
+            notifyViewportChanged()
         } else {
             zoomToFit()
         }
+    }
+
+    private func notifyViewportChanged() {
+        onViewportChanged?(documentViewRect, zoom)
     }
 
     // MARK: - Compositing (Full & Dirty-Rect)
@@ -316,6 +332,7 @@ final class CanvasView: NSView {
         let fitScale = min(1.0, min(availW / CGFloat(doc.width), availH / CGFloat(doc.height)))
         zoom = clampZoom(fitScale)
         centerDocument()
+        notifyViewportChanged()
         needsDisplay = true
     }
 
@@ -342,6 +359,7 @@ final class CanvasView: NSView {
         zoom = clamped
         panOffset.x = viewPoint.x - relX * clamped
         panOffset.y = viewPoint.y - relY * clamped
+        notifyViewportChanged()
         needsDisplay = true
     }
 
@@ -372,6 +390,7 @@ final class CanvasView: NSView {
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
             panOffset.x += event.scrollingDeltaX * multiplier
             panOffset.y -= event.scrollingDeltaY * multiplier
+            notifyViewportChanged()
             needsDisplay = true
         }
     }
@@ -411,7 +430,10 @@ final class CanvasView: NSView {
         }
         floating = nil
         activeHandle = nil
+        isRotatingFloating = false
         dragStartImagePoint = nil
+        activeVerticalGuides = []
+        activeHorizontalGuides = []
 
         let ctx = layer.context
         let h = CGFloat(doc.height)
@@ -424,7 +446,15 @@ final class CanvasView: NSView {
 
         ctx.saveGState()
         ctx.interpolationQuality = .high
-        ctx.draw(f.image, in: cgRect)
+        if abs(f.rotation) > 0.0001 {
+            let cx = cgRect.midX
+            let cy = cgRect.midY
+            ctx.translateBy(x: cx, y: cy)
+            ctx.rotate(by: -f.rotation)
+            ctx.draw(f.image, in: CGRect(x: -cgRect.width * 0.5, y: -cgRect.height * 0.5, width: cgRect.width, height: cgRect.height))
+        } else {
+            ctx.draw(f.image, in: cgRect)
+        }
         ctx.restoreGState()
         layer.markPixelsModified()
 
@@ -451,16 +481,41 @@ final class CanvasView: NSView {
         }
     }
 
-    private func hitTestHandle(at viewPoint: NSPoint, floatingRect: CGRect) -> ResizeHandle? {
-        let vRect = convertImageRectToView(floatingRect)
+    private func rotatedViewPoint(_ pt: CGPoint, around center: CGPoint, angle: CGFloat) -> CGPoint {
+        guard abs(angle) > 0.0001 else { return pt }
+        let dx = pt.x - center.x
+        let dy = pt.y - center.y
+        let c = cos(-angle)
+        let s = sin(-angle)
+        return CGPoint(x: center.x + dx * c - dy * s, y: center.y + dx * s + dy * c)
+    }
+
+    private func hitTestHandle(at viewPoint: NSPoint, floating f: FloatingTransform) -> ResizeHandle? {
+        let vRect = convertImageRectToView(f.rect)
+        let center = CGPoint(x: vRect.midX, y: vRect.midY)
         let hitRadius: CGFloat = 7.0
         for h in ResizeHandle.allCases {
-            let c = handleCenter(for: h, in: vRect)
+            let c = rotatedViewPoint(handleCenter(for: h, in: vRect), around: center, angle: f.rotation)
             if abs(viewPoint.x - c.x) <= hitRadius && abs(viewPoint.y - c.y) <= hitRadius {
                 return h
             }
         }
         return nil
+    }
+
+    /// True if `viewPoint` is in the outside-corner rotation zone (Paint.NET corner rotate).
+    private func hitTestRotationZone(at viewPoint: NSPoint, floating f: FloatingTransform) -> Bool {
+        let vRect = convertImageRectToView(f.rect)
+        let center = CGPoint(x: vRect.midX, y: vRect.midY)
+        let corners: [ResizeHandle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
+        for h in corners {
+            let c = rotatedViewPoint(handleCenter(for: h, in: vRect), around: center, angle: f.rotation)
+            let d = hypot(viewPoint.x - c.x, viewPoint.y - c.y)
+            if d > 7.0 && d <= 22.0 {
+                return true
+            }
+        }
+        return false
     }
 
     override func keyDown(with event: NSEvent) {
@@ -747,18 +802,34 @@ final class CanvasView: NSView {
             refreshSelectionOverlay()
 
         case .move:
-            // If we already have a live floating paste/move, check resize handles or drag it!
+            // If we already have a live floating paste/move, check handles, rotation zone, or drag!
             if let f = floating {
-                if let handle = hitTestHandle(at: loc, floatingRect: f.rect) {
+                if let handle = hitTestHandle(at: loc, floating: f) {
                     isDrawing = true
                     activeHandle = handle
+                    isRotatingFloating = false
                     dragStartImagePoint = imgPt
                     dragStartRect = f.rect
                     return
                 }
-                if f.rect.contains(imgPt) {
+                if hitTestRotationZone(at: loc, floating: f) {
                     isDrawing = true
                     activeHandle = nil
+                    isRotatingFloating = true
+                    let center = CGPoint(x: f.rect.midX, y: f.rect.midY)
+                    rotationStartAngle = atan2(imgPt.y - center.y, imgPt.x - center.x)
+                    dragStartRotation = f.rotation
+                    dragStartImagePoint = imgPt
+                    return
+                }
+                // Check inside rotated rect
+                let vRect = convertImageRectToView(f.rect)
+                let vCenter = CGPoint(x: vRect.midX, y: vRect.midY)
+                let unrotatedLoc = rotatedViewPoint(loc, around: vCenter, angle: -f.rotation)
+                if vRect.contains(unrotatedLoc) {
+                    isDrawing = true
+                    activeHandle = nil
+                    isRotatingFloating = false
                     dragStartImagePoint = imgPt
                     dragStartRect = f.rect
                     return
@@ -804,6 +875,7 @@ final class CanvasView: NSView {
             panOffset.x += loc.x - lastPanLocation.x
             panOffset.y += loc.y - lastPanLocation.y
             lastPanLocation = loc
+            notifyViewportChanged()
             needsDisplay = true
             return
         }
@@ -867,8 +939,27 @@ final class CanvasView: NSView {
             guard let start = dragStartImagePoint else { return }
             let dx = round(imgPt.x - start.x)
             let dy = round(imgPt.y - start.y)
+            let shouldSnap = snapEnabled && !event.modifierFlags.contains(.option)
+            let canvasSize = CGSize(width: doc.width, height: doc.height)
 
             if var f = floating {
+                activeVerticalGuides = []
+                activeHorizontalGuides = []
+
+                if isRotatingFloating {
+                    let center = CGPoint(x: f.rect.midX, y: f.rect.midY)
+                    let curAngle = atan2(imgPt.y - center.y, imgPt.x - center.x)
+                    var newRot = dragStartRotation + (curAngle - rotationStartAngle)
+                    if event.modifierFlags.contains(.shift) {
+                        let step = CGFloat.pi / 12.0 // 15 degrees
+                        newRot = round(newRot / step) * step
+                    }
+                    f.rotation = newRot
+                    floating = f
+                    needsDisplay = true
+                    return
+                }
+
                 let oldViewRect = convertImageRectToView(f.rect)
                 if let handle = activeHandle {
                     var r = dragStartRect
@@ -894,6 +985,24 @@ final class CanvasView: NSView {
                     case .left:
                         r.origin.x += dx; r.size.width -= dx
                     }
+                    if shouldSnap {
+                        let snappedMin = SnapEngine.snapPoint(CGPoint(x: r.minX, y: r.minY), canvasSize: canvasSize, zoom: zoom)
+                        let snappedMax = SnapEngine.snapPoint(CGPoint(x: r.maxX, y: r.maxY), canvasSize: canvasSize, zoom: zoom)
+                        if [.topLeft, .left, .bottomLeft].contains(handle), let vg = snappedMin.vGuide {
+                            let diff = vg - r.minX; r.origin.x += diff; r.size.width -= diff
+                            activeVerticalGuides.append(vg)
+                        } else if [.topRight, .right, .bottomRight].contains(handle), let vg = snappedMax.vGuide {
+                            r.size.width = vg - r.minX
+                            activeVerticalGuides.append(vg)
+                        }
+                        if [.topLeft, .top, .topRight].contains(handle), let hg = snappedMin.hGuide {
+                            let diff = hg - r.minY; r.origin.y += diff; r.size.height -= diff
+                            activeHorizontalGuides.append(hg)
+                        } else if [.bottomLeft, .bottom, .bottomRight].contains(handle), let hg = snappedMax.hGuide {
+                            r.size.height = hg - r.minY
+                            activeHorizontalGuides.append(hg)
+                        }
+                    }
                     // Preserve aspect ratio when Shift is held on corner handles
                     if event.modifierFlags.contains(.shift), dragStartRect.height > 0 {
                         let aspect = dragStartRect.width / dragStartRect.height
@@ -903,12 +1012,23 @@ final class CanvasView: NSView {
                     r.size.height = max(4, r.size.height)
                     f.rect = r.integral
                 } else {
-                    f.rect = dragStartRect.offsetBy(dx: dx, dy: dy)
+                    var movedRect = dragStartRect.offsetBy(dx: dx, dy: dy)
+                    if shouldSnap {
+                        let snap = SnapEngine.snapMove(rect: movedRect, canvasSize: canvasSize, zoom: zoom)
+                        movedRect = snap.rect
+                        activeVerticalGuides = snap.verticalGuides
+                        activeHorizontalGuides = snap.horizontalGuides
+                    }
+                    f.rect = movedRect
                 }
                 floating = f
                 onSelectionChanged?(f.rect)
-                let newViewRect = convertImageRectToView(f.rect)
-                setNeedsDisplay(oldViewRect.union(newViewRect).insetBy(dx: -12, dy: -12))
+                if !activeVerticalGuides.isEmpty || !activeHorizontalGuides.isEmpty {
+                    needsDisplay = true
+                } else {
+                    let newViewRect = convertImageRectToView(f.rect)
+                    setNeedsDisplay(oldViewRect.union(newViewRect).insetBy(dx: -14, dy: -14))
+                }
             } else {
                 moveDelta = CGPoint(x: dx, y: dy)
                 needsDisplay = true
@@ -993,9 +1113,12 @@ final class CanvasView: NSView {
             refreshSelectionOverlay()
 
         case .move:
+            activeVerticalGuides = []
+            activeHorizontalGuides = []
             if let f = floating {
-                // Keep floating alive so user can continue dragging, resizing with handles, or nudging with arrow keys!
+                // Keep floating alive so user can continue dragging, resizing, rotating, or nudging!
                 activeHandle = nil
+                isRotatingFloating = false
                 dragStartImagePoint = nil
                 doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
                 onSelectionChanged?(f.rect)
@@ -1121,16 +1244,29 @@ final class CanvasView: NSView {
         ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
         ctx.draw(image, in: destRect)
 
-        // Floating moved/pasted pixels preview + Paint.NET-style 8 resize handles
+        // Floating moved/pasted pixels preview + Paint.NET-style 8 resize handles + rotation
         if let f = floating {
             let vRect = convertImageRectToView(f.rect)
+            let vCenter = CGPoint(x: vRect.midX, y: vRect.midY)
+
             ctx.saveGState()
             ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
-            ctx.draw(f.image, in: vRect)
+            if abs(f.rotation) > 0.0001 {
+                ctx.translateBy(x: vCenter.x, y: vCenter.y)
+                ctx.rotate(by: -f.rotation)
+                ctx.draw(f.image, in: CGRect(x: -vRect.width * 0.5, y: -vRect.height * 0.5, width: vRect.width, height: vRect.height))
+            } else {
+                ctx.draw(f.image, in: vRect)
+            }
             ctx.restoreGState()
 
-            // Crisp dashed border + 8 corner/edge handles
+            // Crisp dashed border + 8 corner/edge handles (rotated cleanly with the rect)
             ctx.saveGState()
+            if abs(f.rotation) > 0.0001 {
+                ctx.translateBy(x: vCenter.x, y: vCenter.y)
+                ctx.rotate(by: -f.rotation)
+                ctx.translateBy(x: -vCenter.x, y: -vCenter.y)
+            }
             ctx.setLineWidth(1.0)
             ctx.setStrokeColor(NSColor.white.cgColor)
             ctx.stroke(vRect)
@@ -1139,10 +1275,10 @@ final class CanvasView: NSView {
             ctx.stroke(vRect)
 
             let handleSize: CGFloat = 7
+            ctx.setLineDash(phase: 0, lengths: [])
             for h in ResizeHandle.allCases {
                 let c = handleCenter(for: h, in: vRect)
                 let hr = CGRect(x: c.x - handleSize * 0.5, y: c.y - handleSize * 0.5, width: handleSize, height: handleSize)
-                ctx.setLineDash(phase: 0, lengths: [])
                 ctx.setFillColor(NSColor.white.cgColor)
                 ctx.fill(hr)
                 ctx.setStrokeColor(NSColor.black.cgColor)
@@ -1179,6 +1315,25 @@ final class CanvasView: NSView {
         // Pixel grid at high zoom
         if showPixelGrid && zoom >= Self.pixelGridThreshold {
             drawPixelGrid(in: ctx, doc: doc, destRect: destRect, visibleRect: visibleDocRect)
+        }
+
+        // Magnetic snap alignment guide lines (cyan/accent)
+        if !activeVerticalGuides.isEmpty || !activeHorizontalGuides.isEmpty {
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.systemCyan.cgColor)
+            ctx.setLineWidth(1.0)
+            for gx in activeVerticalGuides {
+                let vx = floor(destRect.minX + gx * zoom) + 0.5
+                ctx.move(to: CGPoint(x: vx, y: destRect.minY))
+                ctx.addLine(to: CGPoint(x: vx, y: destRect.maxY))
+            }
+            for gy in activeHorizontalGuides {
+                let vy = floor(destRect.minY + (CGFloat(doc.height) - gy) * zoom) + 0.5
+                ctx.move(to: CGPoint(x: destRect.minX, y: vy))
+                ctx.addLine(to: CGPoint(x: destRect.maxX, y: vy))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
         }
         ctx.restoreGState()
 
