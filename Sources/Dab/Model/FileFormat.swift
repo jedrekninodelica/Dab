@@ -24,6 +24,10 @@ enum ExportFormat {
     case dab
     case png
     case jpeg(quality: CGFloat)
+    case tiff
+    case heic(quality: CGFloat)
+    case bmp
+    case gif
 }
 
 /// Handles reading and writing PNG, JPEG, and the native single-file .dab format.
@@ -71,6 +75,10 @@ enum FileFormat {
             switch url.pathExtension.lowercased() {
             case "dab": resolvedFormat = .dab
             case "jpg", "jpeg": resolvedFormat = .jpeg(quality: 0.9)
+            case "tif", "tiff": resolvedFormat = .tiff
+            case "heic": resolvedFormat = .heic(quality: 0.9)
+            case "bmp": resolvedFormat = .bmp
+            case "gif": resolvedFormat = .gif
             default: resolvedFormat = .png
             }
         }
@@ -79,9 +87,17 @@ enum FileFormat {
         case .dab:
             try saveDab(document, to: url)
         case .png:
-            try savePNG(document, to: url)
+            try saveRaster(document, to: url, utType: .png, flattenWhite: false, quality: nil)
         case .jpeg(let quality):
-            try saveJPEG(document, to: url, quality: quality)
+            try saveRaster(document, to: url, utType: .jpeg, flattenWhite: true, quality: quality)
+        case .tiff:
+            try saveRaster(document, to: url, utType: .tiff, flattenWhite: false, quality: nil)
+        case .heic(let quality):
+            try saveRaster(document, to: url, utType: .heic, flattenWhite: false, quality: quality)
+        case .bmp:
+            try saveRaster(document, to: url, utType: .bmp, flattenWhite: true, quality: nil)
+        case .gif:
+            try saveRaster(document, to: url, utType: .gif, flattenWhite: false, quality: nil)
         }
     }
 
@@ -110,39 +126,28 @@ enum FileFormat {
         )
     }
 
-    private static func savePNG(_ document: DabDocument, to url: URL) throws {
-        guard let composite = document.compositeImage(),
+    private static func saveRaster(
+        _ document: DabDocument,
+        to url: URL,
+        utType: UTType,
+        flattenWhite: Bool,
+        quality: CGFloat?
+    ) throws {
+        guard let composite = document.compositeImage(backgroundFill: flattenWhite ? .white : nil),
               let dest = CGImageDestinationCreateWithURL(
                 url as CFURL,
-                UTType.png.identifier as CFString,
+                utType.identifier as CFString,
                 1,
                 nil
               )
         else {
             throw DabFileFormatError.encodeFailed
         }
-        CGImageDestinationAddImage(dest, composite, nil)
-        guard CGImageDestinationFinalize(dest) else {
-            throw DabFileFormatError.encodeFailed
+        var options: [CFString: Any] = [:]
+        if let q = quality {
+            options[kCGImageDestinationLossyCompressionQuality] = max(0.05, min(1.0, q))
         }
-    }
-
-    private static func saveJPEG(_ document: DabDocument, to url: URL, quality: CGFloat) throws {
-        // JPEG does not support alpha; flatten onto white.
-        guard let composite = document.compositeImage(backgroundFill: .white),
-              let dest = CGImageDestinationCreateWithURL(
-                url as CFURL,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-              )
-        else {
-            throw DabFileFormatError.encodeFailed
-        }
-        let options: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: max(0.05, min(1.0, quality))
-        ]
-        CGImageDestinationAddImage(dest, composite, options as CFDictionary)
+        CGImageDestinationAddImage(dest, composite, options.isEmpty ? nil : options as CFDictionary)
         guard CGImageDestinationFinalize(dest) else {
             throw DabFileFormatError.encodeFailed
         }

@@ -1401,15 +1401,13 @@ final class MainWindowController: NSWindowController {
         let chosenFormat: ExportFormat
         let ext: String
         switch accessory.selectedFormatIndex {
-        case 1:
-            chosenFormat = .png
-            ext = "png"
-        case 2:
-            chosenFormat = .jpeg(quality: accessory.jpegQuality)
-            ext = "jpg"
-        default:
-            chosenFormat = .dab
-            ext = "dab"
+        case 1: chosenFormat = .png; ext = "png"
+        case 2: chosenFormat = .jpeg(quality: accessory.lossyQuality); ext = "jpg"
+        case 3: chosenFormat = .heic(quality: accessory.lossyQuality); ext = "heic"
+        case 4: chosenFormat = .tiff; ext = "tiff"
+        case 5: chosenFormat = .bmp; ext = "bmp"
+        case 6: chosenFormat = .gif; ext = "gif"
+        default: chosenFormat = .dab; ext = "dab"
         }
 
         if url.pathExtension.lowercased() != ext {
@@ -1437,26 +1435,30 @@ final class MainWindowController: NSWindowController {
     }
 }
 
-/// Save/Export accessory view with format picker and live JPEG quality slider.
+/// Save/Export accessory view with multi-format picker and live quality slider for JPEG/HEIC.
 private final class ExportAccessoryView: NSView {
     private let formatPopup = NSPopUpButton()
     private let qualitySlider = NSSlider(value: 90, minValue: 10, maxValue: 100, target: nil, action: nil)
     private let qualityLabel = NSTextField(labelWithString: "90%")
 
     var selectedFormatIndex: Int { formatPopup.indexOfSelectedItem }
-    var jpegQuality: CGFloat { CGFloat(qualitySlider.doubleValue) / 100.0 }
+    var lossyQuality: CGFloat { CGFloat(qualitySlider.doubleValue) / 100.0 }
 
     init(defaultFormatIndex: Int) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 64))
+        super.init(frame: NSRect(x: 0, y: 0, width: 310, height: 64))
 
         let fmtLabel = NSTextField(labelWithString: "Format:")
         fmtLabel.frame = NSRect(x: 0, y: 36, width: 72, height: 20)
 
-        formatPopup.frame = NSRect(x: 76, y: 34, width: 216, height: 24)
+        formatPopup.frame = NSRect(x: 76, y: 34, width: 226, height: 24)
         formatPopup.addItems(withTitles: [
             "Dab Project (.dab — keeps layers)",
             "PNG Image (.png — lossless)",
-            "JPEG Image (.jpg — lossy)"
+            "JPEG Image (.jpg — lossy)",
+            "HEIC Image (.heic — high efficiency)",
+            "TIFF Image (.tiff — lossless)",
+            "BMP Image (.bmp)",
+            "GIF Image (.gif)"
         ])
         formatPopup.selectItem(at: defaultFormatIndex)
         formatPopup.target = self
@@ -1465,13 +1467,13 @@ private final class ExportAccessoryView: NSView {
         let qTitle = NSTextField(labelWithString: "Quality:")
         qTitle.frame = NSRect(x: 0, y: 8, width: 72, height: 20)
 
-        qualitySlider.frame = NSRect(x: 76, y: 8, width: 168, height: 20)
+        qualitySlider.frame = NSRect(x: 76, y: 8, width: 176, height: 20)
         qualitySlider.controlSize = .small
         qualitySlider.isContinuous = true
         qualitySlider.target = self
         qualitySlider.action = #selector(qualityChanged(_:))
 
-        qualityLabel.frame = NSRect(x: 248, y: 8, width: 44, height: 18)
+        qualityLabel.frame = NSRect(x: 256, y: 8, width: 44, height: 18)
         qualityLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         qualityLabel.alignment = .right
 
@@ -1494,8 +1496,8 @@ private final class ExportAccessoryView: NSView {
     }
 
     private func syncQualityEnabled() {
-        let isJPEG = (formatPopup.indexOfSelectedItem == 2)
-        qualitySlider.isEnabled = isJPEG
-        qualityLabel.textColor = isJPEG ? .labelColor : .tertiaryLabelColor
+        let isLossy = (formatPopup.indexOfSelectedItem == 2 || formatPopup.indexOfSelectedItem == 3)
+        qualitySlider.isEnabled = isLossy
+        qualityLabel.textColor = isLossy ? .labelColor : .tertiaryLabelColor
     }
 }
