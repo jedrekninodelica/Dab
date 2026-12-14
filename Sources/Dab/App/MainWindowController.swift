@@ -347,6 +347,109 @@ final class MainWindowController: NSWindowController {
                 self.statusSelectionLabel.stringValue = ""
             }
         }
+        canvasView.onFilesDropped = { [weak self] urls in
+            for url in urls {
+                self?.openURL(url)
+            }
+        }
+    }
+
+    // MARK: - Clipboard (Step 10)
+
+    @objc func copyAction(_ sender: Any?) {
+        guard let doc = activeDocument, let layer = doc.activeLayer else { return }
+        let cgImage: CGImage?
+        if let sel = doc.selection, !sel.isEmpty {
+            cgImage = sel.extractPixels(from: layer, clearSource: false)?.cropping(to: sel.bounds.integral)
+        } else {
+            cgImage = layer.makeImage()
+        }
+        guard let cgImage else { return }
+        writeImageToPasteboard(cgImage)
+    }
+
+    @objc func copyMergedAction(_ sender: Any?) {
+        guard let doc = activeDocument, var composite = doc.compositeImage() else { return }
+        if let sel = doc.selection, !sel.isEmpty,
+           let cropped = composite.cropping(to: sel.bounds.integral) {
+            composite = cropped
+        }
+        writeImageToPasteboard(composite)
+    }
+
+    @objc func cutAction(_ sender: Any?) {
+        guard let doc = activeDocument, let layer = doc.activeLayer else { return }
+        if let sel = doc.selection, !sel.isEmpty {
+            if let extracted = sel.extractPixels(from: layer, clearSource: true),
+               let cropped = extracted.cropping(to: sel.bounds.integral) {
+                writeImageToPasteboard(cropped)
+            }
+        } else if let full = layer.makeImage() {
+            writeImageToPasteboard(full)
+            layer.context.clear(CGRect(x: 0, y: 0, width: layer.width, height: layer.height))
+        }
+        layer.markPixelsModified()
+        doc.recordHistory("Cut")
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+    }
+
+    @objc func pasteAction(_ sender: Any?) {
+        guard let cgImage = readImageFromPasteboard() else { return }
+        guard let doc = activeDocument else {
+            pasteIntoNewImageAction(sender)
+            return
+        }
+
+        guard let pastedLayer = doc.addLayer(name: "Pasted Layer") else { return }
+        let pasteW = cgImage.width
+        let pasteH = cgImage.height
+        let ox = max(0, (doc.width - pasteW) / 2)
+        let oyTop = max(0, (doc.height - pasteH) / 2)
+        let oyCG = doc.height - oyTop - pasteH
+
+        pastedLayer.context.draw(cgImage, in: CGRect(x: ox, y: oyCG, width: pasteW, height: pasteH))
+        pastedLayer.markPixelsModified()
+        doc.selection = SelectionMask.makeRect(
+            width: doc.width,
+            height: doc.height,
+            rect: CGRect(x: ox, y: oyTop, width: pasteW, height: pasteH)
+        )
+        doc.recordHistory("Paste")
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+        updateStatusBar()
+    }
+
+    @objc func pasteIntoNewImageAction(_ sender: Any?) {
+        guard let cgImage = readImageFromPasteboard() else { return }
+        guard let layer = Layer(name: "Background", width: cgImage.width, height: cgImage.height) else { return }
+        layer.draw(image: cgImage)
+        let doc = DabDocument(
+            title: "Clipboard \(documents.count + 1)",
+            width: cgImage.width,
+            height: cgImage.height,
+            layers: [layer]
+        )
+        addDocument(doc)
+    }
+
+    private func writeImageToPasteboard(_ cgImage: CGImage) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let nsImg = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        pb.writeObjects([nsImg])
+    }
+
+    private func readImageFromPasteboard() -> CGImage? {
+        let pb = NSPasteboard.general
+        guard let nsImg = NSImage(pasteboard: pb) else { return nil }
+        var rect = NSRect(origin: .zero, size: nsImg.size)
+        return nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
     // MARK: - History Actions
@@ -912,31 +1015,20 @@ final class MainWindowController: NSWindowController {
         let defaultToDab = doc.layers.count > 1
         panel.nameFieldStringValue = "\(baseName).\(defaultToDab ? "dab" : "png")"
 
-        // Simple format picker accessory (defaults to PNG for single-layer, DAB for multi-layer)
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 32))
-        let label = NSTextField(labelWithString: "Format:")
-        label.frame = NSRect(x: 0, y: 6, width: 56, height: 20)
-        let formatPopup = NSPopUpButton(frame: NSRect(x: 60, y: 4, width: 190, height: 24))
-        formatPopup.addItems(withTitles: [
-            "Dab Project (.dab — keeps layers)",
-            "PNG Image (.png)",
-            "JPEG Image (.jpg)"
-        ])
-        formatPopup.selectItem(at: defaultToDab ? 0 : 1)
-        accessory.addSubview(label)
-        accessory.addSubview(formatPopup)
+        // Format + JPEG Quality accessory
+        let accessory = ExportAccessoryView(defaultFormatIndex: defaultToDab ? 0 : 1)
         panel.accessoryView = accessory
 
         guard panel.runModal() == .OK, var url = panel.url else { return }
 
         let chosenFormat: ExportFormat
         let ext: String
-        switch formatPopup.indexOfSelectedItem {
+        switch accessory.selectedFormatIndex {
         case 1:
             chosenFormat = .png
             ext = "png"
         case 2:
-            chosenFormat = .jpeg(quality: 0.9)
+            chosenFormat = .jpeg(quality: accessory.jpegQuality)
             ext = "jpg"
         default:
             chosenFormat = .dab
@@ -965,5 +1057,68 @@ final class MainWindowController: NSWindowController {
         alert.messageText = title
         alert.informativeText = message
         alert.runModal()
+    }
+}
+
+/// Save/Export accessory view with format picker and live JPEG quality slider.
+private final class ExportAccessoryView: NSView {
+    private let formatPopup = NSPopUpButton()
+    private let qualitySlider = NSSlider(value: 90, minValue: 10, maxValue: 100, target: nil, action: nil)
+    private let qualityLabel = NSTextField(labelWithString: "90%")
+
+    var selectedFormatIndex: Int { formatPopup.indexOfSelectedItem }
+    var jpegQuality: CGFloat { CGFloat(qualitySlider.doubleValue) / 100.0 }
+
+    init(defaultFormatIndex: Int) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 64))
+
+        let fmtLabel = NSTextField(labelWithString: "Format:")
+        fmtLabel.frame = NSRect(x: 0, y: 36, width: 72, height: 20)
+
+        formatPopup.frame = NSRect(x: 76, y: 34, width: 216, height: 24)
+        formatPopup.addItems(withTitles: [
+            "Dab Project (.dab — keeps layers)",
+            "PNG Image (.png — lossless)",
+            "JPEG Image (.jpg — lossy)"
+        ])
+        formatPopup.selectItem(at: defaultFormatIndex)
+        formatPopup.target = self
+        formatPopup.action = #selector(formatChanged(_:))
+
+        let qTitle = NSTextField(labelWithString: "Quality:")
+        qTitle.frame = NSRect(x: 0, y: 8, width: 72, height: 20)
+
+        qualitySlider.frame = NSRect(x: 76, y: 8, width: 168, height: 20)
+        qualitySlider.controlSize = .small
+        qualitySlider.isContinuous = true
+        qualitySlider.target = self
+        qualitySlider.action = #selector(qualityChanged(_:))
+
+        qualityLabel.frame = NSRect(x: 248, y: 8, width: 44, height: 18)
+        qualityLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        qualityLabel.alignment = .right
+
+        for v in [fmtLabel, formatPopup, qTitle, qualitySlider, qualityLabel] {
+            addSubview(v)
+        }
+        syncQualityEnabled()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    @objc private func formatChanged(_ sender: NSPopUpButton) {
+        syncQualityEnabled()
+    }
+
+    @objc private func qualityChanged(_ sender: NSSlider) {
+        qualityLabel.stringValue = "\(Int(round(sender.doubleValue)))%"
+    }
+
+    private func syncQualityEnabled() {
+        let isJPEG = (formatPopup.indexOfSelectedItem == 2)
+        qualitySlider.isEnabled = isJPEG
+        qualityLabel.textColor = isJPEG ? .labelColor : .tertiaryLabelColor
     }
 }

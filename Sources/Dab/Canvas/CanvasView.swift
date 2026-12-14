@@ -20,6 +20,7 @@ final class CanvasView: NSView {
     var onColorPicked: (() -> Void)?
     var onToolShortcut: ((ToolKind) -> Void)?
     var onSelectionChanged: ((CGRect?) -> Void)?
+    var onFilesDropped: (([URL]) -> Void)?
 
     private(set) var zoom: CGFloat = 1.0 {
         didSet { onZoomChanged?(zoom) }
@@ -83,6 +84,31 @@ final class CanvasView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        registerForDraggedTypes([.fileURL])
+    }
+
+    // MARK: - Drag and Drop Files In
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !extractDroppedImageURLs(from: sender).isEmpty else { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = extractDroppedImageURLs(from: sender)
+        guard !urls.isEmpty else { return false }
+        onFilesDropped?(urls)
+        return true
+    }
+
+    private func extractDroppedImageURLs(from info: NSDraggingInfo) -> [URL] {
+        let supported = Set(["png", "jpg", "jpeg", "dab", "tiff", "tif", "heic", "bmp", "gif", "webp"])
+        guard let items = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true
+        ]) as? [URL] else {
+            return []
+        }
+        return items.filter { supported.contains($0.pathExtension.lowercased()) }
     }
 
     required init?(coder: NSCoder) {

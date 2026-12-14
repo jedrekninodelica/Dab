@@ -52,8 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "w")
         fileMenu.addItem(withTitle: "Save", action: #selector(saveDocument(_:)), keyEquivalent: "s")
-        let saveAs = fileMenu.addItem(withTitle: "Save As…", action: #selector(saveDocumentAs(_:)), keyEquivalent: "S")
+        let saveAs = fileMenu.addItem(withTitle: "Save As / Export…", action: #selector(saveDocumentAs(_:)), keyEquivalent: "S")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(withTitle: "Export…", action: #selector(saveDocumentAs(_:)), keyEquivalent: "e")
         fileMenuItem.submenu = fileMenu
         mainMenu.addItem(fileMenuItem)
 
@@ -64,9 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let redo = editMenu.addItem(withTitle: "Redo", action: #selector(redoEdit(_:)), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Cut", action: #selector(cutEdit(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(copyEdit(_:)), keyEquivalent: "c")
+        let copyMerged = editMenu.addItem(withTitle: "Copy Merged", action: #selector(copyMergedEdit(_:)), keyEquivalent: "C")
+        copyMerged.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(withTitle: "Paste", action: #selector(pasteEdit(_:)), keyEquivalent: "v")
+        let pasteNew = editMenu.addItem(withTitle: "Paste into New Image", action: #selector(pasteNewImageEdit(_:)), keyEquivalent: "v")
+        pasteNew.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(selectAllSelection(_:)), keyEquivalent: "a")
         editMenu.addItem(withTitle: "Deselect", action: #selector(deselectSelection(_:)), keyEquivalent: "d")
@@ -332,5 +337,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func rotate180(_ sender: Any?) {
         mainWindowController?.rotate180Action(sender)
+    }
+
+    @objc private func cutEdit(_ sender: Any?) {
+        mainWindowController?.cutAction(sender)
+    }
+
+    @objc private func copyEdit(_ sender: Any?) {
+        mainWindowController?.copyAction(sender)
+    }
+
+    @objc private func copyMergedEdit(_ sender: Any?) {
+        mainWindowController?.copyMergedAction(sender)
+    }
+
+    @objc private func pasteEdit(_ sender: Any?) {
+        mainWindowController?.pasteAction(sender)
+    }
+
+    @objc private func pasteNewImageEdit(_ sender: Any?) {
+        mainWindowController?.pasteIntoNewImageAction(sender)
     }
 }
