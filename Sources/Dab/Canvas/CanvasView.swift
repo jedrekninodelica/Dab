@@ -175,6 +175,140 @@ final class CanvasView: NSView {
 
     // MARK: - Tracking & Resize
 
+    private var cachedBrushCursorDiameter: Int = -1
+    private var cachedBrushCursor: NSCursor?
+
+    // MARK: - Tool-Specific Cursors (Paint.NET style)
+
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: baseCursorForActiveTool())
+    }
+
+    func updateCursor(at viewPoint: NSPoint? = nil) {
+        guard let window, window.isKeyWindow else { return }
+        if isPanning {
+            NSCursor.closedHand.set()
+            return
+        }
+        if isSpacePressed || toolState?.activeTool == .pan {
+            NSCursor.openHand.set()
+            return
+        }
+
+        // Dynamic hover cursors for floating paste/move handles, rotation zone, and live text nub
+        if let loc = viewPoint {
+            if let f = floating, toolState?.activeTool == .move {
+                if let handle = hitTestHandle(at: loc, floating: f) {
+                    cursorForResizeHandle(handle).set()
+                    return
+                }
+                if hitTestRotationZone(at: loc, floating: f) {
+                    NSCursor.crosshair.set()
+                    return
+                }
+                let vRect = convertImageRectToView(f.rect)
+                let vCenter = CGPoint(x: vRect.midX, y: vRect.midY)
+                if vRect.contains(rotatedViewPoint(loc, around: vCenter, angle: -f.rotation)) {
+                    NSCursor.openHand.set()
+                    return
+                }
+            }
+            if let s = activeShape, (toolState?.activeTool == .rectangle || toolState?.activeTool == .ellipse || toolState?.activeTool == .line) {
+                if s.tool == .line {
+                    for pt in [s.p0, s.ctrl1, s.ctrl2, s.p1] {
+                        if hypot(loc.x - convertImagePointToView(pt).x, loc.y - convertImagePointToView(pt).y) <= 9.0 {
+                            NSCursor.openHand.set()
+                            return
+                        }
+                    }
+                } else {
+                    let vRect = convertImageRectToView(s.rect)
+                    for h in ResizeHandle.allCases {
+                        let c = handleCenter(for: h, in: vRect)
+                        if abs(loc.x - c.x) <= 7.0 && abs(loc.y - c.y) <= 7.0 {
+                            cursorForResizeHandle(h).set()
+                            return
+                        }
+                    }
+                    if vRect.contains(loc) {
+                        NSCursor.openHand.set()
+                        return
+                    }
+                }
+            }
+            if let t = activeText, toolState?.activeTool == .text {
+                let vRect = convertImageRectToView(activeTextBoundingRect(t))
+                let nubCenter = CGPoint(x: vRect.maxX + 8, y: vRect.minY - 8)
+                if hypot(loc.x - nubCenter.x, loc.y - nubCenter.y) <= 12 || vRect.contains(loc) {
+                    NSCursor.openHand.set()
+                    return
+                }
+            }
+        }
+
+        baseCursorForActiveTool().set()
+    }
+
+    private func cursorForResizeHandle(_ handle: ResizeHandle) -> NSCursor {
+        switch handle {
+        case .left, .right: return .resizeLeftRight
+        case .top, .bottom: return .resizeUpDown
+        default: return .crosshair
+        }
+    }
+
+    private func baseCursorForActiveTool() -> NSCursor {
+        guard let state = toolState else { return .arrow }
+        switch state.activeTool {
+        case .pan:
+            return .openHand
+        case .text:
+            return .iBeam
+        case .move, .moveSelection:
+            return .openHand
+        case .brush, .eraser, .cloneStamp, .recolor:
+            return brushCircleCursor(diameter: state.brushSize * zoom)
+        case .pencil:
+            return state.brushSize * zoom >= 6 ? brushCircleCursor(diameter: state.brushSize * zoom) : .crosshair
+        case .rectSelect, .ellipseSelect, .lassoSelect, .magicWand,
+             .bucketFill, .gradient, .colorPicker, .line, .rectangle, .ellipse, .zoom:
+            return .crosshair
+        }
+    }
+
+    /// Generates a crisp high-contrast black+white circular brush cursor scaled to screen pixels.
+    private func brushCircleCursor(diameter rawDiameter: CGFloat) -> NSCursor {
+        let d = max(6, min(128, Int(round(rawDiameter))))
+        if d == cachedBrushCursorDiameter, let cached = cachedBrushCursor {
+            return cached
+        }
+        let size = d + 4
+        let img = NSImage(size: NSSize(width: size, height: size))
+        img.lockFocus()
+        let rect = NSRect(x: 2, y: 2, width: CGFloat(d), height: CGFloat(d))
+        NSColor.white.setStroke()
+        let outer = NSBezierPath(ovalIn: rect.insetBy(dx: -0.5, dy: -0.5))
+        outer.lineWidth = 1.5
+        outer.stroke()
+
+        NSColor.black.setStroke()
+        let inner = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+        inner.lineWidth = 1.0
+        inner.stroke()
+
+        // Tiny center dot so small/large brushes stay easy to aim
+        let mid = CGFloat(size) * 0.5
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: NSRect(x: mid - 1, y: mid - 1, width: 2, height: 2)).fill()
+        img.unlockFocus()
+
+        let cursor = NSCursor(image: img, hotSpot: NSPoint(x: mid, y: mid))
+        cachedBrushCursorDiameter = d
+        cachedBrushCursor = cursor
+        return cursor
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = trackingArea {
@@ -204,6 +338,7 @@ final class CanvasView: NSView {
 
     private func notifyViewportChanged() {
         onViewportChanged?(documentViewRect, zoom)
+        window?.invalidateCursorRects(for: self)
     }
 
     // MARK: - Compositing (Full & Dirty-Rect)
@@ -952,11 +1087,19 @@ final class CanvasView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        updateCursorReadout(at: convert(event.locationInWindow, from: nil))
+        let loc = convert(event.locationInWindow, from: nil)
+        updateCursorReadout(at: loc)
+        updateCursor(at: loc)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        updateCursor(at: loc)
     }
 
     override func mouseExited(with event: NSEvent) {
         onCursorMoved?(nil)
+        NSCursor.arrow.set()
     }
 
     // MARK: - Tool Pointer Handling

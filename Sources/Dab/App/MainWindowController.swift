@@ -372,11 +372,13 @@ final class MainWindowController: NSWindowController {
             self.toolsPanel.syncSelection()
             self.toolOptionsBar.rebuildForActiveTool()
             self.window?.makeFirstResponder(self.canvasView)
+            self.window?.invalidateCursorRects(for: self.canvasView)
             self.canvasView.needsDisplay = true
         }
         toolState.onOptionChanged = { [weak self] in
             guard let self else { return }
             self.toolOptionsBar.syncValuesFromState()
+            self.window?.invalidateCursorRects(for: self.canvasView)
             self.canvasView.needsDisplay = true
         }
         toolState.onColorChange = { [weak self] in
