@@ -357,7 +357,7 @@ final class MainWindowController: NSWindowController {
     private func wireCanvasCallbacks() {
         canvasView.toolState = toolState
 
-        toolState.onChange = { [weak self] in
+        toolState.onToolChanged = { [weak self] in
             guard let self else { return }
             let active = self.toolState.activeTool
             if active != .move {
@@ -371,6 +371,12 @@ final class MainWindowController: NSWindowController {
             }
             self.toolsPanel.syncSelection()
             self.toolOptionsBar.rebuildForActiveTool()
+            self.window?.makeFirstResponder(self.canvasView)
+            self.canvasView.needsDisplay = true
+        }
+        toolState.onOptionChanged = { [weak self] in
+            guard let self else { return }
+            self.toolOptionsBar.syncValuesFromState()
             self.canvasView.needsDisplay = true
         }
         toolState.onColorChange = { [weak self] in
@@ -1221,6 +1227,7 @@ final class MainWindowController: NSWindowController {
         layersPanel.document = documents[index]
         historyPanel.document = documents[index]
         window?.title = "Dab — \(documents[index].title)"
+        window?.makeFirstResponder(canvasView)
         rebuildTabs()
         updateStatusBar()
     }

@@ -155,7 +155,11 @@ enum ShapeFillMode: String, CaseIterable {
 
 final class ToolState {
     var activeTool: ToolKind = .rectSelect {
-        didSet { onChange?() }
+        didSet {
+            if oldValue != activeTool {
+                onToolChanged?()
+            }
+        }
     }
 
     var primaryColor: NSColor = .black {
@@ -167,64 +171,67 @@ final class ToolState {
     }
 
     var brushSize: CGFloat = 12 {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     /// 0.0 (soft feathered edge) to 1.0 (hard edge)
     var hardness: CGFloat = 0.85 {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var antialiasing: Bool = true {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var blendMode: LayerBlendMode = .normal {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var fillMode: ShapeFillMode = .outline {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     /// 0...100% tolerance for paint bucket & magic wand
     var tolerance: Int = 25 {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var selectionCombineMode: SelectionCombineMode = .replace {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var floodMode: FloodMode = .contiguous {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var gradientStyle: GradientStyle = .linear {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var gradientColorMode: GradientColorMode = .color {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var shapeKind: ShapeKind = .rectangle {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var fontSize: CGFloat = 36 {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var isBold: Bool = false {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
     var isItalic: Bool = false {
-        didSet { onChange?() }
+        didSet { onOptionChanged?() }
     }
 
-    var onChange: (() -> Void)?
+    /// Fires ONLY when `activeTool` changes (safe to rebuild ToolOptionsBar).
+    var onToolChanged: (() -> Void)?
+    /// Fires when a tool option slider/toggle changes (updates labels/canvas WITHOUT rebuilding sliders).
+    var onOptionChanged: (() -> Void)?
     var onColorChange: (() -> Void)?
 
     func swapColors() {

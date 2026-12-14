@@ -44,16 +44,19 @@ final class ToolOptionsBar: NSView {
 
     private func configureControls() {
         sizeSlider.controlSize = .small
+        sizeSlider.isContinuous = true
         sizeSlider.target = self
         sizeSlider.action = #selector(sizeChanged(_:))
         sizeSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
 
         hardnessSlider.controlSize = .small
+        hardnessSlider.isContinuous = true
         hardnessSlider.target = self
         hardnessSlider.action = #selector(hardnessChanged(_:))
         hardnessSlider.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
         toleranceSlider.controlSize = .small
+        toleranceSlider.isContinuous = true
         toleranceSlider.target = self
         toleranceSlider.action = #selector(toleranceChanged(_:))
         toleranceSlider.widthAnchor.constraint(equalToConstant: 86).isActive = true
@@ -106,6 +109,7 @@ final class ToolOptionsBar: NSView {
         shapeKindPopup.action = #selector(shapeKindChanged(_:))
 
         fontSizeSlider.controlSize = .small
+        fontSizeSlider.isContinuous = true
         fontSizeSlider.target = self
         fontSizeSlider.action = #selector(fontSizeChanged(_:))
         fontSizeSlider.widthAnchor.constraint(equalToConstant: 86).isActive = true
@@ -334,6 +338,25 @@ final class ToolOptionsBar: NSView {
             div.heightAnchor.constraint(equalToConstant: 16)
         ])
         return div
+    }
+
+    /// Updates slider/label values in-place WITHOUT removing controls from the view hierarchy.
+    func syncValuesFromState() {
+        let clampedSize = min(CGFloat(sizeSlider.maxValue), max(CGFloat(sizeSlider.minValue), toolState.brushSize))
+        sizeSlider.doubleValue = Double(clampedSize)
+        sizeValueLabel.stringValue = "\(Int(round(clampedSize))) px"
+
+        let hardPct = Int(round(toolState.hardness * 100))
+        hardnessSlider.doubleValue = Double(hardPct)
+        hardnessValueLabel.stringValue = "\(hardPct)%"
+
+        toleranceSlider.doubleValue = Double(toolState.tolerance)
+        toleranceValueLabel.stringValue = "\(toolState.tolerance)%"
+
+        fontSizeSlider.doubleValue = Double(toolState.fontSize)
+        fontSizeLabel.stringValue = "\(Int(round(toolState.fontSize))) pt"
+        boldButton.state = toolState.isBold ? .on : .off
+        italicButton.state = toolState.isItalic ? .on : .off
     }
 
     // MARK: - Actions
