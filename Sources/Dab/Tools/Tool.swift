@@ -13,6 +13,30 @@ enum FloodMode: String, CaseIterable {
     case global = "Global"
 }
 
+enum GradientStyle: String, CaseIterable {
+    case linear = "Linear"
+    case linearReflected = "Reflected"
+    case radial = "Radial"
+    case diamond = "Diamond"
+}
+
+enum GradientColorMode: String, CaseIterable {
+    case color = "Color"
+    case transparency = "Transparency"
+}
+
+enum ShapeKind: String, CaseIterable {
+    case rectangle = "Rectangle"
+    case roundedRect = "Rounded Rect"
+    case ellipse = "Ellipse"
+    case triangle = "Triangle"
+    case diamond = "Diamond"
+    case pentagon = "Pentagon"
+    case hexagon = "Hexagon"
+    case star = "5-Point Star"
+    case arrow = "Arrow"
+}
+
 enum ToolKind: String, CaseIterable {
     // Selection & Navigation
     case rectSelect = "Rectangle Select"
@@ -24,16 +48,21 @@ enum ToolKind: String, CaseIterable {
     case pan = "Pan"
     case zoom = "Zoom"
 
-    // Drawing & Painting
-    case brush = "Brush"
-    case pencil = "Pencil"
-    case eraser = "Eraser"
+    // Fill & Painting
     case bucketFill = "Paint Bucket"
+    case gradient = "Gradient"
+    case brush = "Paintbrush"
+    case eraser = "Eraser"
+    case pencil = "Pencil"
     case colorPicker = "Color Picker"
-    case line = "Line"
-    case rectangle = "Rectangle"
-    case ellipse = "Ellipse"
+    case cloneStamp = "Clone Stamp"
+    case recolor = "Recolor"
+
+    // Text & Shapes
     case text = "Text"
+    case line = "Line / Curve"
+    case rectangle = "Shapes"
+    case ellipse = "Ellipse"
 
     var symbolName: String {
         switch self {
@@ -49,9 +78,12 @@ enum ToolKind: String, CaseIterable {
         case .pencil: return "pencil"
         case .eraser: return "eraser"
         case .bucketFill: return "drop.fill"
+        case .gradient: return "circle.lefthalf.filled"
         case .colorPicker: return "eyedropper"
+        case .cloneStamp: return "stamp"
+        case .recolor: return "paintpalette"
         case .line: return "line.diagonal"
-        case .rectangle: return "rectangle"
+        case .rectangle: return "square.on.circle"
         case .ellipse: return "circle"
         case .text: return "textformat"
         }
@@ -69,10 +101,13 @@ enum ToolKind: String, CaseIterable {
         case .pencil: return "p"
         case .eraser: return "e"
         case .bucketFill: return "f"
+        case .gradient: return "g"
         case .colorPicker: return "k"
-        case .line: return "l"
-        case .rectangle: return "r"
-        case .ellipse: return "o"
+        case .cloneStamp: return "l"
+        case .recolor: return "r"
+        case .line: return "o"
+        case .rectangle: return "o"
+        case .ellipse: return nil
         case .text: return "t"
         default: return nil
         }
@@ -138,6 +173,18 @@ final class ToolState {
     }
 
     var floodMode: FloodMode = .contiguous {
+        didSet { onChange?() }
+    }
+
+    var gradientStyle: GradientStyle = .linear {
+        didSet { onChange?() }
+    }
+
+    var gradientColorMode: GradientColorMode = .color {
+        didSet { onChange?() }
+    }
+
+    var shapeKind: ShapeKind = .rectangle {
         didSet { onChange?() }
     }
 

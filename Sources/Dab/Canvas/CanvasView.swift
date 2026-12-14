@@ -51,6 +51,11 @@ final class CanvasView: NSView {
     private var shapeStartPoint: CGPoint?
     private var shapeCurrentPoint: CGPoint?
 
+    // Clone Stamp anchor & pre-stroke snapshot
+    private var cloneAnchorPoint: CGPoint?
+    private var cloneSourceOffset: CGPoint = .zero
+    private var cloneSourceSnapshot: CGImage?
+
     // Selection creation / move state
     private var lassoPoints: [CGPoint] = []
     private var selectionOverlayImage: CGImage?
@@ -620,6 +625,10 @@ final class CanvasView: NSView {
                 state.activeTool = (state.activeTool == .move) ? .moveSelection : .move
                 onToolShortcut?(state.activeTool)
                 return
+            } else if chars == "o" {
+                state.activeTool = (state.activeTool == .line) ? .rectangle : .line
+                onToolShortcut?(state.activeTool)
+                return
             } else if let matched = ToolKind.allCases.first(where: { $0.shortcutKey == chars }) {
                 state.activeTool = matched
                 onToolShortcut?(matched)
@@ -745,7 +754,8 @@ final class CanvasView: NSView {
                 at: imgPt,
                 color: activeColor,
                 tolerance: state.tolerance,
-                selection: doc.selection
+                selection: doc.selection,
+                contiguous: state.floodMode == .contiguous
             )
             if !dirty.isEmpty {
                 layer.markPixelsModified()
@@ -753,6 +763,56 @@ final class CanvasView: NSView {
                 recomposite(in: dirty)
                 onDocumentEdited?()
             }
+
+        case .gradient:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            isDrawing = true
+            shapeStartPoint = imgPt
+            shapeCurrentPoint = imgPt
+            needsDisplay = true
+
+        case .cloneStamp:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            if event.modifierFlags.contains(.option) {
+                cloneAnchorPoint = imgPt
+                needsDisplay = true
+                return
+            }
+            guard let anchor = cloneAnchorPoint, let snap = layer.makeImage() else { return }
+            isDrawing = true
+            cloneSourceSnapshot = snap
+            cloneSourceOffset = CGPoint(x: anchor.x - imgPt.x, y: anchor.y - imgPt.y)
+            lastImagePoint = imgPt
+            let dirty = DrawingEngine.drawCloneStampSegment(
+                on: layer,
+                sourceSnapshot: snap,
+                from: imgPt,
+                to: imgPt,
+                sourceOffset: cloneSourceOffset,
+                size: state.brushSize,
+                selection: doc.selection
+            )
+            doc.isDirty = true
+            recomposite(in: dirty)
+
+        case .recolor:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            isDrawing = true
+            lastImagePoint = imgPt
+            let target = isSecondary ? state.primaryColor : state.secondaryColor
+            let replacement = isSecondary ? state.secondaryColor : state.primaryColor
+            let dirty = DrawingEngine.drawRecolorSegment(
+                on: layer,
+                from: imgPt,
+                to: imgPt,
+                targetColor: target,
+                replacementColor: replacement,
+                tolerance: state.tolerance,
+                size: state.brushSize,
+                selection: doc.selection
+            )
+            doc.isDirty = true
+            recomposite(in: dirty)
 
         case .brush, .eraser, .pencil:
             guard let layer = doc.activeLayer, layer.isVisible else { return }
@@ -944,7 +1004,38 @@ final class CanvasView: NSView {
             lastImagePoint = imgPt
             recomposite(in: dirty)
 
-        case .line, .rectangle, .ellipse, .rectSelect, .ellipseSelect:
+        case .cloneStamp:
+            guard let layer = doc.activeLayer, let prev = lastImagePoint, let snap = cloneSourceSnapshot else { return }
+            let dirty = DrawingEngine.drawCloneStampSegment(
+                on: layer,
+                sourceSnapshot: snap,
+                from: prev,
+                to: imgPt,
+                sourceOffset: cloneSourceOffset,
+                size: state.brushSize,
+                selection: doc.selection
+            )
+            lastImagePoint = imgPt
+            recomposite(in: dirty)
+
+        case .recolor:
+            guard let layer = doc.activeLayer, let prev = lastImagePoint else { return }
+            let target = useSecondaryColor ? state.primaryColor : state.secondaryColor
+            let replacement = useSecondaryColor ? state.secondaryColor : state.primaryColor
+            let dirty = DrawingEngine.drawRecolorSegment(
+                on: layer,
+                from: prev,
+                to: imgPt,
+                targetColor: target,
+                replacementColor: replacement,
+                tolerance: state.tolerance,
+                size: state.brushSize,
+                selection: doc.selection
+            )
+            lastImagePoint = imgPt
+            recomposite(in: dirty)
+
+        case .line, .rectangle, .ellipse, .rectSelect, .ellipseSelect, .gradient:
             if let start = shapeStartPoint {
                 shapeCurrentPoint = constrainShapePoint(
                     start: start,
@@ -1081,11 +1172,35 @@ final class CanvasView: NSView {
         isDrawing = false
 
         switch state.activeTool {
-        case .brush, .eraser, .pencil:
+        case .brush, .eraser, .pencil, .cloneStamp, .recolor:
             lastImagePoint = nil
+            cloneSourceSnapshot = nil
             doc.activeLayer?.markPixelsModified()
             doc.recordHistory(state.activeTool.rawValue)
             onDocumentEdited?()
+
+        case .gradient:
+            if let layer = doc.activeLayer, let start = shapeStartPoint, let end = shapeCurrentPoint {
+                let pColor = useSecondaryColor ? state.secondaryColor : state.primaryColor
+                let sColor = useSecondaryColor ? state.primaryColor : state.secondaryColor
+                let dirty = DrawingEngine.drawGradient(
+                    on: layer,
+                    from: start,
+                    to: end,
+                    primaryColor: pColor,
+                    secondaryColor: sColor,
+                    style: state.gradientStyle,
+                    colorMode: state.gradientColorMode,
+                    selection: doc.selection
+                )
+                layer.markPixelsModified()
+                doc.recordHistory("Gradient")
+                shapeStartPoint = nil
+                shapeCurrentPoint = nil
+                recomposite(in: dirty)
+                needsDisplay = true
+                onDocumentEdited?()
+            }
 
         case .line, .rectangle, .ellipse:
             if let layer = doc.activeLayer, let start = shapeStartPoint, let end = shapeCurrentPoint {
@@ -1095,6 +1210,7 @@ final class CanvasView: NSView {
                 let dirty = DrawingEngine.drawShape(
                     on: layer,
                     tool: state.activeTool,
+                    shapeKind: state.shapeKind,
                     from: start,
                     to: end,
                     strokeColor: strokeColor,
@@ -1105,7 +1221,7 @@ final class CanvasView: NSView {
                     selection: doc.selection
                 )
                 layer.markPixelsModified()
-                doc.recordHistory(state.activeTool.rawValue)
+                doc.recordHistory(state.activeTool == .rectangle ? state.shapeKind.rawValue : state.activeTool.rawValue)
                 shapeStartPoint = nil
                 shapeCurrentPoint = nil
                 recomposite(in: dirty)
@@ -1432,12 +1548,28 @@ final class CanvasView: NSView {
             ctx.move(to: p0)
             ctx.addLine(to: p1)
             ctx.strokePath()
-        case .rectangle:
-            if state.fillMode == .fill || state.fillMode == .fillAndOutline { ctx.fill(rect) }
-            if state.fillMode == .outline || state.fillMode == .fillAndOutline { ctx.stroke(rect) }
-        case .ellipse:
-            if state.fillMode == .fill || state.fillMode == .fillAndOutline { ctx.fillEllipse(in: rect) }
-            if state.fillMode == .outline || state.fillMode == .fillAndOutline { ctx.strokeEllipse(in: rect) }
+        case .gradient:
+            ctx.setLineWidth(1.5)
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.move(to: p0)
+            ctx.addLine(to: p1)
+            ctx.strokePath()
+            for pt in [p0, p1] {
+                let nub = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fillEllipse(in: nub)
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.strokeEllipse(in: nub)
+            }
+        case .rectangle, .ellipse:
+            let kind: ShapeKind = (state.activeTool == .ellipse) ? .ellipse : state.shapeKind
+            let path = DrawingEngine.shapePath(for: kind, in: rect)
+            if state.fillMode == .fill || state.fillMode == .fillAndOutline {
+                ctx.addPath(path); ctx.fillPath()
+            }
+            if state.fillMode == .outline || state.fillMode == .fillAndOutline {
+                ctx.addPath(path); ctx.strokePath()
+            }
         default:
             break
         }

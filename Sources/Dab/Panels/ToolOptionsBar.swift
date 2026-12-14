@@ -19,6 +19,9 @@ final class ToolOptionsBar: NSView {
     private let fillModePopup = NSPopUpButton()
     private let combineModePopup = NSPopUpButton()
     private let floodModePopup = NSPopUpButton()
+    private let gradientStylePopup = NSPopUpButton()
+    private let gradientModePopup = NSPopUpButton()
+    private let shapeKindPopup = NSPopUpButton()
 
     private let fontSizeSlider = NSSlider(value: 36, minValue: 8, maxValue: 200, target: nil, action: nil)
     private let fontSizeLabel = NSTextField(labelWithString: "36 pt")
@@ -83,6 +86,24 @@ final class ToolOptionsBar: NSView {
         floodModePopup.addItems(withTitles: FloodMode.allCases.map(\.rawValue))
         floodModePopup.target = self
         floodModePopup.action = #selector(floodModeChanged(_:))
+
+        gradientStylePopup.controlSize = .small
+        gradientStylePopup.font = .systemFont(ofSize: 11)
+        gradientStylePopup.addItems(withTitles: GradientStyle.allCases.map(\.rawValue))
+        gradientStylePopup.target = self
+        gradientStylePopup.action = #selector(gradientStyleChanged(_:))
+
+        gradientModePopup.controlSize = .small
+        gradientModePopup.font = .systemFont(ofSize: 11)
+        gradientModePopup.addItems(withTitles: GradientColorMode.allCases.map(\.rawValue))
+        gradientModePopup.target = self
+        gradientModePopup.action = #selector(gradientModeChanged(_:))
+
+        shapeKindPopup.controlSize = .small
+        shapeKindPopup.font = .systemFont(ofSize: 11)
+        shapeKindPopup.addItems(withTitles: ShapeKind.allCases.map(\.rawValue))
+        shapeKindPopup.target = self
+        shapeKindPopup.action = #selector(shapeKindChanged(_:))
 
         fontSizeSlider.controlSize = .small
         fontSizeSlider.target = self
@@ -191,6 +212,34 @@ final class ToolOptionsBar: NSView {
             addGroup("Flood:", floodModePopup)
             addGroup("Tolerance:", toleranceSlider, toleranceValueLabel)
 
+        case .gradient:
+            if let idx = GradientStyle.allCases.firstIndex(of: toolState.gradientStyle) {
+                gradientStylePopup.selectItem(at: idx)
+            }
+            if let idx = GradientColorMode.allCases.firstIndex(of: toolState.gradientColorMode) {
+                gradientModePopup.selectItem(at: idx)
+            }
+            addGroup("Style:", gradientStylePopup)
+            addGroup("Mode:", gradientModePopup)
+            stack.addArrangedSubview(makeHint("Drag to draw gradient (Right-drag swaps colors)"))
+
+        case .cloneStamp:
+            sizeSlider.maxValue = 200
+            sizeSlider.doubleValue = Double(toolState.brushSize)
+            sizeValueLabel.stringValue = "\(Int(round(toolState.brushSize))) px"
+            addGroup("Size:", sizeSlider, sizeValueLabel)
+            stack.addArrangedSubview(makeHint("Option-click to set source anchor, then paint"))
+
+        case .recolor:
+            sizeSlider.maxValue = 200
+            sizeSlider.doubleValue = Double(toolState.brushSize)
+            sizeValueLabel.stringValue = "\(Int(round(toolState.brushSize))) px"
+            toleranceSlider.doubleValue = Double(toolState.tolerance)
+            toleranceValueLabel.stringValue = "\(toolState.tolerance)%"
+            addGroup("Size:", sizeSlider, sizeValueLabel)
+            addGroup("Tolerance:", toleranceSlider, toleranceValueLabel)
+            stack.addArrangedSubview(makeHint("Replaces Secondary color with Primary"))
+
         case .line:
             sizeSlider.maxValue = 100
             sizeSlider.doubleValue = Double(min(100, toolState.brushSize))
@@ -207,6 +256,10 @@ final class ToolOptionsBar: NSView {
             aaCheckbox.state = toolState.antialiasing ? .on : .off
             if let idx = ShapeFillMode.allCases.firstIndex(of: toolState.fillMode) {
                 fillModePopup.selectItem(at: idx)
+            }
+            if tool == .rectangle, let sIdx = ShapeKind.allCases.firstIndex(of: toolState.shapeKind) {
+                shapeKindPopup.selectItem(at: sIdx)
+                addGroup("Shape:", shapeKindPopup)
             }
             addGroup("Fill:", fillModePopup)
             addGroup("Stroke:", sizeSlider, sizeValueLabel)
@@ -328,6 +381,24 @@ final class ToolOptionsBar: NSView {
         let idx = sender.indexOfSelectedItem
         guard FloodMode.allCases.indices.contains(idx) else { return }
         toolState.floodMode = FloodMode.allCases[idx]
+    }
+
+    @objc private func gradientStyleChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard GradientStyle.allCases.indices.contains(idx) else { return }
+        toolState.gradientStyle = GradientStyle.allCases[idx]
+    }
+
+    @objc private func gradientModeChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard GradientColorMode.allCases.indices.contains(idx) else { return }
+        toolState.gradientColorMode = GradientColorMode.allCases[idx]
+    }
+
+    @objc private func shapeKindChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard ShapeKind.allCases.indices.contains(idx) else { return }
+        toolState.shapeKind = ShapeKind.allCases[idx]
     }
 
     @objc private func fontSizeChanged(_ sender: NSSlider) {
