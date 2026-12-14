@@ -1,12 +1,26 @@
 import AppKit
 
+enum SelectionCombineMode: String, CaseIterable {
+    case replace = "Replace"
+    case add = "Add (Union)"
+    case subtract = "Subtract"
+    case intersect = "Intersect"
+    case xor = "Invert (XOR)"
+}
+
+enum FloodMode: String, CaseIterable {
+    case contiguous = "Contiguous"
+    case global = "Global"
+}
+
 enum ToolKind: String, CaseIterable {
     // Selection & Navigation
     case rectSelect = "Rectangle Select"
     case ellipseSelect = "Ellipse Select"
     case lassoSelect = "Lasso Select"
     case magicWand = "Magic Wand"
-    case move = "Move Selection"
+    case move = "Move Selected Pixels"
+    case moveSelection = "Move Selection"
     case pan = "Pan"
     case zoom = "Zoom"
 
@@ -28,6 +42,7 @@ enum ToolKind: String, CaseIterable {
         case .lassoSelect: return "lasso"
         case .magicWand: return "wand.and.stars"
         case .move: return "arrow.up.and.down.and.arrow.left.and.right"
+        case .moveSelection: return "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
         case .pan: return "hand.raised"
         case .zoom: return "magnifyingglass"
         case .brush: return "paintbrush.pointed"
@@ -47,6 +62,7 @@ enum ToolKind: String, CaseIterable {
         case .rectSelect: return "s"
         case .magicWand: return "w"
         case .move: return "m"
+        case .moveSelection: return "m"
         case .pan: return "h"
         case .zoom: return "z"
         case .brush: return "b"
@@ -64,7 +80,7 @@ enum ToolKind: String, CaseIterable {
 
     var isSelectionTool: Bool {
         switch self {
-        case .rectSelect, .ellipseSelect, .lassoSelect, .magicWand, .move:
+        case .rectSelect, .ellipseSelect, .lassoSelect, .magicWand, .move, .moveSelection:
             return true
         default:
             return false
@@ -114,6 +130,14 @@ final class ToolState {
 
     /// 0...100% tolerance for paint bucket & magic wand
     var tolerance: Int = 25 {
+        didSet { onChange?() }
+    }
+
+    var selectionCombineMode: SelectionCombineMode = .replace {
+        didSet { onChange?() }
+    }
+
+    var floodMode: FloodMode = .contiguous {
         didSet { onChange?() }
     }
 

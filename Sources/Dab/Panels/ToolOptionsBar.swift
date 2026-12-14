@@ -17,6 +17,8 @@ final class ToolOptionsBar: NSView {
     private let aaCheckbox = NSButton(checkboxWithTitle: "Antialiasing", target: nil, action: nil)
     private let blendPopup = NSPopUpButton()
     private let fillModePopup = NSPopUpButton()
+    private let combineModePopup = NSPopUpButton()
+    private let floodModePopup = NSPopUpButton()
 
     private let fontSizeSlider = NSSlider(value: 36, minValue: 8, maxValue: 200, target: nil, action: nil)
     private let fontSizeLabel = NSTextField(labelWithString: "36 pt")
@@ -69,6 +71,18 @@ final class ToolOptionsBar: NSView {
         fillModePopup.addItems(withTitles: ShapeFillMode.allCases.map(\.rawValue))
         fillModePopup.target = self
         fillModePopup.action = #selector(fillModeChanged(_:))
+
+        combineModePopup.controlSize = .small
+        combineModePopup.font = .systemFont(ofSize: 11)
+        combineModePopup.addItems(withTitles: SelectionCombineMode.allCases.map(\.rawValue))
+        combineModePopup.target = self
+        combineModePopup.action = #selector(combineModeChanged(_:))
+
+        floodModePopup.controlSize = .small
+        floodModePopup.font = .systemFont(ofSize: 11)
+        floodModePopup.addItems(withTitles: FloodMode.allCases.map(\.rawValue))
+        floodModePopup.target = self
+        floodModePopup.action = #selector(floodModeChanged(_:))
 
         fontSizeSlider.controlSize = .small
         fontSizeSlider.target = self
@@ -155,9 +169,26 @@ final class ToolOptionsBar: NSView {
             addGroup("Size:", sizeSlider, sizeValueLabel)
             stack.addArrangedSubview(makeHint("Crisp aliased pixels"))
 
-        case .bucketFill, .magicWand:
+        case .bucketFill:
             toleranceSlider.doubleValue = Double(toolState.tolerance)
             toleranceValueLabel.stringValue = "\(toolState.tolerance)%"
+            if let idx = FloodMode.allCases.firstIndex(of: toolState.floodMode) {
+                floodModePopup.selectItem(at: idx)
+            }
+            addGroup("Flood:", floodModePopup)
+            addGroup("Tolerance:", toleranceSlider, toleranceValueLabel)
+
+        case .magicWand:
+            toleranceSlider.doubleValue = Double(toolState.tolerance)
+            toleranceValueLabel.stringValue = "\(toolState.tolerance)%"
+            if let idx = SelectionCombineMode.allCases.firstIndex(of: toolState.selectionCombineMode) {
+                combineModePopup.selectItem(at: idx)
+            }
+            if let idx = FloodMode.allCases.firstIndex(of: toolState.floodMode) {
+                floodModePopup.selectItem(at: idx)
+            }
+            addGroup("Mode:", combineModePopup)
+            addGroup("Flood:", floodModePopup)
             addGroup("Tolerance:", toleranceSlider, toleranceValueLabel)
 
         case .line:
@@ -202,13 +233,24 @@ final class ToolOptionsBar: NSView {
             stack.addArrangedSubview(makeHint("Click: Zoom in  •  Option-click: Zoom out"))
 
         case .rectSelect, .ellipseSelect:
-            stack.addArrangedSubview(makeHint("Drag to select  •  Shift: 1:1  •  ⌘D: Deselect  •  ⌘I: Invert"))
+            if let idx = SelectionCombineMode.allCases.firstIndex(of: toolState.selectionCombineMode) {
+                combineModePopup.selectItem(at: idx)
+            }
+            addGroup("Mode:", combineModePopup)
+            stack.addArrangedSubview(makeHint("Shift: Add  •  Option: Subtract  •  ⌘D: Deselect"))
 
         case .lassoSelect:
-            stack.addArrangedSubview(makeHint("Drag freehand to select  •  ⌘D: Deselect  •  ⌘I: Invert"))
+            if let idx = SelectionCombineMode.allCases.firstIndex(of: toolState.selectionCombineMode) {
+                combineModePopup.selectItem(at: idx)
+            }
+            addGroup("Mode:", combineModePopup)
+            stack.addArrangedSubview(makeHint("Drag freehand  •  Shift: Add  •  Option: Subtract"))
 
         case .move:
-            stack.addArrangedSubview(makeHint("Drag to move  •  Handles to resize (Shift: aspect)  •  Arrows: nudge  •  Enter/⌘D: commit"))
+            stack.addArrangedSubview(makeHint("Drag to move  •  Handles to resize (Shift: aspect)  •  Corners: rotate  •  Arrows: nudge"))
+
+        case .moveSelection:
+            stack.addArrangedSubview(makeHint("Drag to move selection outline only (pixels stay put)"))
         }
     }
 
@@ -274,6 +316,18 @@ final class ToolOptionsBar: NSView {
         let idx = sender.indexOfSelectedItem
         guard ShapeFillMode.allCases.indices.contains(idx) else { return }
         toolState.fillMode = ShapeFillMode.allCases[idx]
+    }
+
+    @objc private func combineModeChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard SelectionCombineMode.allCases.indices.contains(idx) else { return }
+        toolState.selectionCombineMode = SelectionCombineMode.allCases[idx]
+    }
+
+    @objc private func floodModeChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard FloodMode.allCases.indices.contains(idx) else { return }
+        toolState.floodMode = FloodMode.allCases[idx]
     }
 
     @objc private func fontSizeChanged(_ sender: NSSlider) {

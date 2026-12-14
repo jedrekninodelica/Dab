@@ -70,8 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let copyMerged = editMenu.addItem(withTitle: "Copy Merged", action: #selector(copyMergedEdit(_:)), keyEquivalent: "C")
         copyMerged.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(withTitle: "Paste", action: #selector(pasteEdit(_:)), keyEquivalent: "v")
+        let pasteLayer = editMenu.addItem(withTitle: "Paste into New Layer", action: #selector(pasteNewLayerEdit(_:)), keyEquivalent: "V")
+        pasteLayer.keyEquivalentModifierMask = [.command, .shift]
         let pasteNew = editMenu.addItem(withTitle: "Paste into New Image", action: #selector(pasteNewImageEdit(_:)), keyEquivalent: "v")
         pasteNew.keyEquivalentModifierMask = [.command, .option]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Fill Selection", action: #selector(fillSelection(_:)), keyEquivalent: "")
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(selectAllSelection(_:)), keyEquivalent: "a")
         editMenu.addItem(withTitle: "Deselect", action: #selector(deselectSelection(_:)), keyEquivalent: "d")
@@ -370,5 +374,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func pasteNewImageEdit(_ sender: Any?) {
         mainWindowController?.pasteIntoNewImageAction(sender)
+    }
+
+    @objc private func pasteNewLayerEdit(_ sender: Any?) {
+        mainWindowController?.pasteIntoNewLayerAction(sender)
+    }
+
+    @objc private func fillSelection(_ sender: Any?) {
+        mainWindowController?.fillSelectionAction(sender)
     }
 }

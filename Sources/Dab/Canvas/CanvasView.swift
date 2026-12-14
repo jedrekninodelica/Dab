@@ -606,6 +606,20 @@ final class CanvasView: NSView {
             } else if chars == "]" {
                 state.brushSize = min(200, state.brushSize + max(1, round(state.brushSize * 0.2)))
                 return
+            } else if chars == "s" {
+                // Paint.NET cycles selection tools on repeated S press
+                let cycle: [ToolKind] = [.rectSelect, .lassoSelect, .ellipseSelect, .magicWand]
+                if let idx = cycle.firstIndex(of: state.activeTool) {
+                    state.activeTool = cycle[(idx + 1) % cycle.count]
+                } else {
+                    state.activeTool = .rectSelect
+                }
+                onToolShortcut?(state.activeTool)
+                return
+            } else if chars == "m" {
+                state.activeTool = (state.activeTool == .move) ? .moveSelection : .move
+                onToolShortcut?(state.activeTool)
+                return
             } else if let matched = ToolKind.allCases.first(where: { $0.shortcutKey == chars }) {
                 state.activeTool = matched
                 onToolShortcut?(matched)
@@ -797,9 +811,21 @@ final class CanvasView: NSView {
 
         case .magicWand:
             guard let layer = doc.activeLayer else { return }
-            let mask = SelectionMask.makeMagicWand(on: layer, at: imgPt, tolerance: state.tolerance)
-            doc.selection = mask.isEmpty ? nil : mask
-            refreshSelectionOverlay()
+            let newMask = SelectionMask.makeMagicWand(
+                on: layer,
+                at: imgPt,
+                tolerance: state.tolerance,
+                contiguous: state.floodMode == .contiguous
+            )
+            applyNewSelection(newMask, to: doc, state: state, modifiers: event.modifierFlags)
+
+        case .moveSelection:
+            guard let sel = doc.selection, !sel.isEmpty else { return }
+            isDrawing = true
+            dragStartImagePoint = imgPt
+            moveDelta = .zero
+            moveMaskOnly = true
+            needsDisplay = true
 
         case .move:
             // If we already have a live floating paste/move, check handles, rotation zone, or drag!
@@ -934,6 +960,11 @@ final class CanvasView: NSView {
                 lassoPoints.append(imgPt)
                 needsDisplay = true
             }
+
+        case .moveSelection:
+            guard let start = dragStartImagePoint else { return }
+            moveDelta = CGPoint(x: round(imgPt.x - start.x), y: round(imgPt.y - start.y))
+            needsDisplay = true
 
         case .move:
             guard let start = dragStartImagePoint else { return }
@@ -1091,26 +1122,40 @@ final class CanvasView: NSView {
                     height: abs(end.y - start.y)
                 )
                 if rect.width >= 2 && rect.height >= 2 {
-                    doc.selection = (state.activeTool == .rectSelect)
+                    let incoming = (state.activeTool == .rectSelect)
                         ? SelectionMask.makeRect(width: doc.width, height: doc.height, rect: rect)
                         : SelectionMask.makeEllipse(width: doc.width, height: doc.height, rect: rect)
-                } else {
+                    applyNewSelection(incoming, to: doc, state: state, modifiers: event.modifierFlags)
+                } else if state.selectionCombineMode == .replace {
                     doc.selection = nil
+                    refreshSelectionOverlay()
                 }
                 shapeStartPoint = nil
                 shapeCurrentPoint = nil
-                refreshSelectionOverlay()
             }
 
         case .lassoSelect:
             if lassoPoints.count >= 3 {
-                let mask = SelectionMask.makeLasso(width: doc.width, height: doc.height, points: lassoPoints)
-                doc.selection = mask.isEmpty ? nil : mask
-            } else {
+                let incoming = SelectionMask.makeLasso(width: doc.width, height: doc.height, points: lassoPoints)
+                applyNewSelection(incoming, to: doc, state: state, modifiers: event.modifierFlags)
+            } else if state.selectionCombineMode == .replace {
                 doc.selection = nil
+                refreshSelectionOverlay()
             }
             lassoPoints.removeAll()
+
+        case .moveSelection:
+            let dx = Int(moveDelta.x)
+            let dy = Int(moveDelta.y)
+            if let sel = doc.selection {
+                sel.offset(dx: dx, dy: dy)
+                if sel.isEmpty { doc.selection = nil }
+            }
+            dragStartImagePoint = nil
+            moveDelta = .zero
+            moveMaskOnly = false
             refreshSelectionOverlay()
+            needsDisplay = true
 
         case .move:
             activeVerticalGuides = []
@@ -1140,6 +1185,30 @@ final class CanvasView: NSView {
         default:
             break
         }
+    }
+
+    private func applyNewSelection(
+        _ incoming: SelectionMask,
+        to doc: DabDocument,
+        state: ToolState,
+        modifiers: NSEvent.ModifierFlags
+    ) {
+        let mode: SelectionCombineMode
+        if modifiers.contains(.option) {
+            mode = .subtract
+        } else if modifiers.contains(.shift) && doc.selection != nil {
+            mode = .add
+        } else {
+            mode = state.selectionCombineMode
+        }
+
+        if mode == .replace || doc.selection == nil {
+            doc.selection = incoming.isEmpty ? nil : incoming
+        } else if let existing = doc.selection {
+            existing.combine(with: incoming, mode: mode)
+            if existing.isEmpty { doc.selection = nil }
+        }
+        refreshSelectionOverlay()
     }
 
     private func constrainShapePoint(start: CGPoint, current: CGPoint, tool: ToolKind, shiftHeld: Bool) -> CGPoint {

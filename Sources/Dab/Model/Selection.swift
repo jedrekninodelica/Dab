@@ -81,8 +81,8 @@ final class SelectionMask {
         return mask
     }
 
-    /// Fast iterative scanline flood-select on the target layer's RGBA8 pixel buffer.
-    static func makeMagicWand(on layer: Layer, at point: CGPoint, tolerance: Int) -> SelectionMask {
+    /// Fast iterative scanline (contiguous) or full-layer (global) magic wand selection.
+    static func makeMagicWand(on layer: Layer, at point: CGPoint, tolerance: Int, contiguous: Bool = true) -> SelectionMask {
         let w = layer.width
         let h = layer.height
         let mask = SelectionMask(width: w, height: h)
@@ -107,6 +107,17 @@ final class SelectionMask {
                    abs(Int(src[i + 1]) - tg) <= maxDiff &&
                    abs(Int(src[i + 2]) - tb) <= maxDiff &&
                    abs(Int(src[i + 3]) - ta) <= maxDiff
+        }
+
+        if !contiguous {
+            for y in 0..<h {
+                let rowOff = y * w
+                for x in 0..<w where matches(x, y) {
+                    mask.pixels[rowOff + x] = 255
+                }
+            }
+            mask.recomputeBounds()
+            return mask
         }
 
         var visited = [Bool](repeating: false, count: w * h)
@@ -158,6 +169,47 @@ final class SelectionMask {
     }
 
     // MARK: - Operations
+
+    /// Combines `incoming` into this selection mask using Paint.NET's 5 boolean combine modes.
+    func combine(with incoming: SelectionMask, mode: SelectionCombineMode) {
+        guard incoming.width == width, incoming.height == height else { return }
+        switch mode {
+        case .replace:
+            pixels = incoming.pixels
+        case .add:
+            for i in 0..<pixels.count {
+                pixels[i] = max(pixels[i], incoming.pixels[i])
+            }
+        case .subtract:
+            for i in 0..<pixels.count {
+                pixels[i] = pixels[i] > incoming.pixels[i] ? (pixels[i] &- incoming.pixels[i]) : 0
+            }
+        case .intersect:
+            for i in 0..<pixels.count {
+                pixels[i] = min(pixels[i], incoming.pixels[i])
+            }
+        case .xor:
+            for i in 0..<pixels.count {
+                let a = pixels[i] > 127
+                let b = incoming.pixels[i] > 127
+                pixels[i] = (a != b) ? 255 : 0
+            }
+        }
+        recomputeBounds()
+    }
+
+    func fillSelectedPixels(on layer: Layer, color: NSColor) -> CGRect {
+        guard !isEmpty, let maskImg = makeClipMaskImage() else { return .zero }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let ctx = layer.context
+        ctx.saveGState()
+        ctx.clip(to: rect, mask: maskImg)
+        ctx.setFillColor((color.usingColorSpace(.deviceRGB) ?? color).cgColor)
+        ctx.fill(rect)
+        ctx.restoreGState()
+        layer.markPixelsModified()
+        return bounds
+    }
 
     func invert() {
         for i in 0..<pixels.count {

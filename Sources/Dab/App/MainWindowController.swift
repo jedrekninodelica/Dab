@@ -481,6 +481,42 @@ final class MainWindowController: NSWindowController {
         canvasView.beginFloatingPaste(image: cgImage)
     }
 
+    @objc func pasteIntoNewLayerAction(_ sender: Any?) {
+        guard let cgImage = readImageFromPasteboard() else { return }
+        guard let doc = activeDocument else {
+            pasteIntoNewImageAction(sender)
+            return
+        }
+        canvasView.commitFloatingIfNeeded(clearSelectionAfter: false)
+        doc.addLayer(name: "Pasted Layer")
+        layersPanel.reload()
+        updateStatusBar()
+        toolState.activeTool = .move
+        canvasView.beginFloatingPaste(image: cgImage)
+    }
+
+    @objc func fillSelectionAction(_ sender: Any?) {
+        guard let doc = activeDocument, let layer = doc.activeLayer else { return }
+        let color = toolState.primaryColor
+        if let sel = doc.selection, !sel.isEmpty {
+            let dirty = sel.fillSelectedPixels(on: layer, color: color)
+            if !dirty.isEmpty {
+                doc.recordHistory("Fill Selection")
+                canvasView.recomposite(in: dirty)
+                layersPanel.reload()
+                historyPanel.reload()
+                rebuildTabs()
+            }
+        } else {
+            layer.fill(color: color)
+            doc.recordHistory("Fill Layer")
+            canvasView.rebuildComposite()
+            layersPanel.reload()
+            historyPanel.reload()
+            rebuildTabs()
+        }
+    }
+
     @objc func pasteIntoNewImageAction(_ sender: Any?) {
         guard let cgImage = readImageFromPasteboard() else { return }
         guard let layer = Layer(name: "Background", width: cgImage.width, height: cgImage.height) else { return }
