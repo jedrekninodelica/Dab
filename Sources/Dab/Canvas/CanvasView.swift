@@ -22,6 +22,8 @@ final class CanvasView: NSView {
     var onSelectionChanged: ((CGRect?) -> Void)?
     var onFilesDropped: (([URL]) -> Void)?
     var onViewportChanged: ((CGRect, CGFloat) -> Void)?
+    var onUndoRequested: (() -> Void)?
+    var onRedoRequested: (() -> Void)?
 
     var snapEnabled: Bool = true
 
@@ -89,6 +91,31 @@ final class CanvasView: NSView {
     // Active snap alignment guide lines (top-left image coords)
     private var activeVerticalGuides: [CGFloat] = []
     private var activeHorizontalGuides: [CGFloat] = []
+
+    // Live on-canvas draggable Text session (Paint.NET style)
+    private struct ActiveTextSession {
+        var text: String
+        var origin: CGPoint // top-left image coords
+        var useSecondary: Bool
+    }
+    private var activeText: ActiveTextSession?
+    private var isDraggingText = false
+    private var textDragStartOrigin: CGPoint = .zero
+
+    // Live editable Shape / Line-Curve session with draggers (Paint.NET style)
+    private struct ActiveShapeSession {
+        let tool: ToolKind
+        var rect: CGRect         // for shapes (top-left image coords)
+        var p0: CGPoint          // for line/curve start
+        var p1: CGPoint          // for line/curve end
+        var ctrl1: CGPoint       // Bézier control nub 1
+        var ctrl2: CGPoint       // Bézier control nub 2
+        var useSecondary: Bool
+    }
+    private var activeShape: ActiveShapeSession?
+    private var activeShapeHandle: ResizeHandle?
+    private var activeCurveNubIndex: Int? // 0=p0, 1=ctrl1, 2=ctrl2, 3=p1
+    private var isDraggingShape = false
 
     private static let minZoom: CGFloat = 0.05
     private static let maxZoom: CGFloat = 32.0
@@ -400,9 +427,129 @@ final class CanvasView: NSView {
         }
     }
 
-    // MARK: - Floating Paste & Move Commit (Paint.NET workflow)
+    // MARK: - Floating Paste, Live Text & Live Shape Commits (Paint.NET workflow)
 
-    var hasFloatingTransform: Bool { floating != nil }
+    var hasFloatingTransform: Bool { floating != nil || activeText != nil || activeShape != nil }
+
+    func commitAllActiveOverlays(clearSelectionAfter: Bool = false) {
+        commitFloatingIfNeeded(clearSelectionAfter: clearSelectionAfter)
+        commitActiveTextIfNeeded()
+        commitActiveShapeIfNeeded()
+    }
+
+    func commitActiveTextIfNeeded() {
+        guard let t = activeText, let doc = document, let layer = doc.activeLayer, let state = toolState else {
+            activeText = nil
+            return
+        }
+        activeText = nil
+        isDraggingText = false
+        activeVerticalGuides = []
+        activeHorizontalGuides = []
+
+        if !t.text.isEmpty {
+            let color = t.useSecondary ? state.secondaryColor : state.primaryColor
+            let dirty = DrawingEngine.drawText(
+                on: layer,
+                text: t.text,
+                at: t.origin,
+                color: color,
+                fontSize: state.fontSize,
+                bold: state.isBold,
+                italic: state.isItalic,
+                selection: doc.selection
+            )
+            if !dirty.isEmpty {
+                layer.markPixelsModified()
+                doc.recordHistory("Text")
+                recomposite(in: dirty)
+                onDocumentEdited?()
+            }
+        }
+        needsDisplay = true
+    }
+
+    func commitActiveShapeIfNeeded() {
+        guard let s = activeShape, let doc = document, let layer = doc.activeLayer, let state = toolState else {
+            activeShape = nil
+            return
+        }
+        activeShape = nil
+        activeShapeHandle = nil
+        activeCurveNubIndex = nil
+        isDraggingShape = false
+        activeVerticalGuides = []
+        activeHorizontalGuides = []
+
+        let strokeColor = s.useSecondary ? state.secondaryColor : state.primaryColor
+        let fillColor = s.useSecondary ? state.primaryColor : state.secondaryColor
+        let effectiveFill = (state.fillMode == .fill) ? strokeColor : fillColor
+
+        let dirty: CGRect
+        if s.tool == .line {
+            let ctx = layer.context
+            let h = CGFloat(layer.height)
+            let cg0 = CGPoint(x: s.p0.x, y: h - s.p0.y)
+            let cgc1 = CGPoint(x: s.ctrl1.x, y: h - s.ctrl1.y)
+            let cgc2 = CGPoint(x: s.ctrl2.x, y: h - s.ctrl2.y)
+            let cg1 = CGPoint(x: s.p1.x, y: h - s.p1.y)
+
+            ctx.saveGState()
+            DrawingEngine.applySelectionClip(doc.selection, to: ctx, width: layer.width, height: layer.height)
+            ctx.setShouldAntialias(state.antialiasing)
+            ctx.setLineWidth(max(1, state.brushSize))
+            ctx.setLineCap(.round)
+            ctx.setStrokeColor((strokeColor.usingColorSpace(.deviceRGB) ?? strokeColor).cgColor)
+            ctx.move(to: cg0)
+            ctx.addCurve(to: cg1, control1: cgc1, control2: cgc2)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            let xs = [s.p0.x, s.ctrl1.x, s.ctrl2.x, s.p1.x]
+            let ys = [s.p0.y, s.ctrl1.y, s.ctrl2.y, s.p1.y]
+            let pad = state.brushSize + 4
+            dirty = CGRect(
+                x: (xs.min() ?? 0) - pad,
+                y: (ys.min() ?? 0) - pad,
+                width: ((xs.max() ?? 0) - (xs.min() ?? 0)) + pad * 2,
+                height: ((ys.max() ?? 0) - (ys.min() ?? 0)) + pad * 2
+            ).intersection(CGRect(x: 0, y: 0, width: layer.width, height: layer.height))
+        } else {
+            dirty = DrawingEngine.drawShape(
+                on: layer,
+                tool: s.tool,
+                shapeKind: state.shapeKind,
+                from: CGPoint(x: s.rect.minX, y: s.rect.minY),
+                to: CGPoint(x: s.rect.maxX, y: s.rect.maxY),
+                strokeColor: strokeColor,
+                fillColor: effectiveFill,
+                lineWidth: state.brushSize,
+                fillMode: state.fillMode,
+                antialiasing: state.antialiasing,
+                selection: doc.selection
+            )
+        }
+
+        if !dirty.isEmpty {
+            layer.markPixelsModified()
+            doc.recordHistory(s.tool == .rectangle ? state.shapeKind.rawValue : s.tool.rawValue)
+            recomposite(in: dirty)
+            onDocumentEdited?()
+        }
+        needsDisplay = true
+    }
+
+    private func activeTextBoundingRect(_ t: ActiveTextSession) -> CGRect {
+        guard let state = toolState else { return CGRect(origin: t.origin, size: CGSize(width: 40, height: 24)) }
+        var traits: NSFontTraitMask = []
+        if state.isBold { traits.insert(.boldFontMask) }
+        if state.isItalic { traits.insert(.italicFontMask) }
+        let baseFont = NSFont.systemFont(ofSize: state.fontSize, weight: state.isBold ? .bold : .regular)
+        let font = NSFontManager.shared.convert(baseFont, toHaveTrait: traits)
+        let sample = t.text.isEmpty ? " " : t.text
+        let size = (sample as NSString).size(withAttributes: [.font: font])
+        return CGRect(x: t.origin.x, y: t.origin.y, width: max(24, ceil(size.width) + 6), height: max(ceil(state.fontSize * 1.2), ceil(size.height)))
+    }
 
     /// Starts a live draggable & resizable pasted image on the active layer (just like Paint.NET).
     func beginFloatingPaste(image: CGImage) {
@@ -524,6 +671,72 @@ final class CanvasView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let charLower = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        // Support BOTH macOS (⌘Z / ⌘⇧Z) and Paint.NET Windows (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z) Undo/Redo!
+        if (mods.contains(.control) || mods.contains(.command)) && charLower == "z" {
+            if mods.contains(.shift) {
+                onRedoRequested?()
+            } else {
+                if activeText != nil || activeShape != nil || floating != nil {
+                    commitAllActiveOverlays(clearSelectionAfter: false)
+                }
+                onUndoRequested?()
+            }
+            return
+        }
+        if (mods.contains(.control) || mods.contains(.command)) && charLower == "y" {
+            onRedoRequested?()
+            return
+        }
+
+        // Live on-canvas text typing intercepts regular keys!
+        if var t = activeText {
+            if event.keyCode == 53 { // Escape -> commit text
+                commitActiveTextIfNeeded()
+                return
+            }
+            if (event.keyCode == 36 || event.keyCode == 76) && mods.contains(.command) {
+                commitActiveTextIfNeeded()
+                return
+            }
+            if event.keyCode == 51 { // Backspace
+                if !t.text.isEmpty { t.text.removeLast() }
+                activeText = t
+                needsDisplay = true
+                return
+            }
+            if event.keyCode == 36 || event.keyCode == 76 { // Return -> newline
+                t.text.append("\n")
+                activeText = t
+                needsDisplay = true
+                return
+            }
+            // Arrow keys nudge text when Command/Option held
+            if mods.contains(.option) || mods.contains(.command) {
+                let step: CGFloat = mods.contains(.shift) ? 10 : 1
+                switch event.keyCode {
+                case 123: t.origin.x -= step; activeText = t; needsDisplay = true; return
+                case 124: t.origin.x += step; activeText = t; needsDisplay = true; return
+                case 126: t.origin.y -= step; activeText = t; needsDisplay = true; return
+                case 125: t.origin.y += step; activeText = t; needsDisplay = true; return
+                default: break
+                }
+            }
+            if mods.intersection([.command, .control]).isEmpty,
+               let chars = event.characters, !chars.isEmpty {
+                let filtered = chars.filter { !$0.isNewline && $0 != "\u{7F}" }
+                if !filtered.isEmpty {
+                    t.text.append(contentsOf: filtered)
+                    activeText = t
+                    needsDisplay = true
+                    return
+                }
+            }
+            return
+        }
+
         if event.keyCode == 49 { // Spacebar
             if !isSpacePressed {
                 isSpacePressed = true
@@ -532,15 +745,41 @@ final class CanvasView: NSView {
             return
         }
 
-        // Return / Enter -> commit floating paste or move
+        // Return / Enter -> commit floating paste/move or active shape
         if event.keyCode == 36 || event.keyCode == 76 {
+            if activeShape != nil {
+                commitActiveShapeIfNeeded()
+                return
+            }
             if floating != nil {
                 commitFloatingIfNeeded(clearSelectionAfter: false)
                 return
             }
         }
 
-        // Arrow keys -> nudge floating paste/move by 1px (Shift = 10px)
+        // Arrow keys -> nudge floating paste/move OR active shape by 1px (Shift = 10px)
+        if var s = activeShape {
+            let step: CGFloat = mods.contains(.shift) ? 10 : 1
+            var dx: CGFloat = 0, dy: CGFloat = 0
+            switch event.keyCode {
+            case 123: dx = -step
+            case 124: dx = step
+            case 126: dy = -step
+            case 125: dy = step
+            default: break
+            }
+            if dx != 0 || dy != 0 {
+                s.rect = s.rect.offsetBy(dx: dx, dy: dy)
+                s.p0 = CGPoint(x: s.p0.x + dx, y: s.p0.y + dy)
+                s.p1 = CGPoint(x: s.p1.x + dx, y: s.p1.y + dy)
+                s.ctrl1 = CGPoint(x: s.ctrl1.x + dx, y: s.ctrl1.y + dy)
+                s.ctrl2 = CGPoint(x: s.ctrl2.x + dx, y: s.ctrl2.y + dy)
+                activeShape = s
+                needsDisplay = true
+                return
+            }
+        }
+
         if var f = floating {
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             var moved = true
@@ -562,6 +801,10 @@ final class CanvasView: NSView {
         }
 
         if event.keyCode == 53 { // Escape -> commit & deselect
+            if activeShape != nil {
+                commitActiveShapeIfNeeded()
+                return
+            }
             if floating != nil {
                 commitFloatingIfNeeded(clearSelectionAfter: true)
                 return
@@ -574,8 +817,12 @@ final class CanvasView: NSView {
         }
 
         if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Forward Delete
+            if activeShape != nil {
+                activeShape = nil
+                needsDisplay = true
+                return
+            }
             if floating != nil {
-                // Cancel/delete floating pasted pixels
                 floating = nil
                 document?.selection = nil
                 rebuildComposite()
@@ -849,6 +1096,43 @@ final class CanvasView: NSView {
 
         case .line, .rectangle, .ellipse:
             guard let layer = doc.activeLayer, layer.isVisible else { return }
+            // Check if clicking an existing live shape's handles or body first!
+            if let s = activeShape {
+                if s.tool == .line {
+                    let nubs = [s.p0, s.ctrl1, s.ctrl2, s.p1]
+                    for (idx, pt) in nubs.enumerated() {
+                        let vp = convertImagePointToView(pt)
+                        if hypot(loc.x - vp.x, loc.y - vp.y) <= 9.0 {
+                            isDrawing = true
+                            activeCurveNubIndex = idx
+                            dragStartImagePoint = imgPt
+                            return
+                        }
+                    }
+                    commitActiveShapeIfNeeded()
+                } else {
+                    let vRect = convertImageRectToView(s.rect)
+                    for h in ResizeHandle.allCases {
+                        let c = handleCenter(for: h, in: vRect)
+                        if abs(loc.x - c.x) <= 7.0 && abs(loc.y - c.y) <= 7.0 {
+                            isDrawing = true
+                            activeShapeHandle = h
+                            dragStartImagePoint = imgPt
+                            dragStartRect = s.rect
+                            return
+                        }
+                    }
+                    if s.rect.contains(imgPt) {
+                        isDrawing = true
+                        isDraggingShape = true
+                        activeShapeHandle = nil
+                        dragStartImagePoint = imgPt
+                        dragStartRect = s.rect
+                        return
+                    }
+                    commitActiveShapeIfNeeded()
+                }
+            }
             isDrawing = true
             shapeStartPoint = imgPt
             shapeCurrentPoint = imgPt
@@ -856,7 +1140,24 @@ final class CanvasView: NSView {
 
         case .text:
             guard let layer = doc.activeLayer, layer.isVisible else { return }
-            promptAndDrawText(on: layer, doc: doc, at: imgPt, color: activeColor, state: state)
+            // If a live text box is already active, drag it if clicking inside or on its move nub!
+            if let t = activeText {
+                let tRect = activeTextBoundingRect(t)
+                let vRect = convertImageRectToView(tRect)
+                let nubCenter = CGPoint(x: vRect.maxX + 8, y: vRect.minY - 8)
+                let hitNub = hypot(loc.x - nubCenter.x, loc.y - nubCenter.y) <= 12
+                if hitNub || tRect.insetBy(dx: -6, dy: -6).contains(imgPt) {
+                    isDrawing = true
+                    isDraggingText = true
+                    dragStartImagePoint = imgPt
+                    textDragStartOrigin = t.origin
+                    return
+                }
+                commitActiveTextIfNeeded()
+            }
+            // Start a fresh live on-canvas text session right where the user clicked!
+            activeText = ActiveTextSession(text: "", origin: imgPt, useSecondary: isSecondary)
+            needsDisplay = true
 
         case .rectSelect, .ellipseSelect:
             isDrawing = true
@@ -1035,7 +1336,88 @@ final class CanvasView: NSView {
             lastImagePoint = imgPt
             recomposite(in: dirty)
 
-        case .line, .rectangle, .ellipse, .rectSelect, .ellipseSelect, .gradient:
+        case .text:
+            if isDraggingText, var t = activeText, let start = dragStartImagePoint {
+                let dx = round(imgPt.x - start.x)
+                let dy = round(imgPt.y - start.y)
+                let size = activeTextBoundingRect(t).size
+                var moved = CGRect(x: textDragStartOrigin.x + dx, y: textDragStartOrigin.y + dy, width: size.width, height: size.height)
+                activeVerticalGuides = []
+                activeHorizontalGuides = []
+                if snapEnabled && !event.modifierFlags.contains(.option) {
+                    let snap = SnapEngine.snapMove(rect: moved, canvasSize: CGSize(width: doc.width, height: doc.height), zoom: zoom)
+                    moved = snap.rect
+                    activeVerticalGuides = snap.verticalGuides
+                    activeHorizontalGuides = snap.horizontalGuides
+                }
+                t.origin = moved.origin
+                activeText = t
+                needsDisplay = true
+            }
+
+        case .line, .rectangle, .ellipse:
+            if var s = activeShape, let start = dragStartImagePoint {
+                let dx = round(imgPt.x - start.x)
+                let dy = round(imgPt.y - start.y)
+                let canvasSize = CGSize(width: doc.width, height: doc.height)
+                let shouldSnap = snapEnabled && !event.modifierFlags.contains(.option)
+                activeVerticalGuides = []
+                activeHorizontalGuides = []
+
+                if let nubIdx = activeCurveNubIndex {
+                    let pt = shouldSnap ? SnapEngine.snapPoint(imgPt, canvasSize: canvasSize, zoom: zoom).point : imgPt
+                    switch nubIdx {
+                    case 0: s.p0 = pt
+                    case 1: s.ctrl1 = pt
+                    case 2: s.ctrl2 = pt
+                    case 3: s.p1 = pt
+                    default: break
+                    }
+                    activeShape = s
+                    needsDisplay = true
+                } else if let handle = activeShapeHandle {
+                    var r = dragStartRect
+                    switch handle {
+                    case .topLeft:     r.origin.x += dx; r.size.width -= dx; r.origin.y += dy; r.size.height -= dy
+                    case .top:         r.origin.y += dy; r.size.height -= dy
+                    case .topRight:    r.size.width += dx; r.origin.y += dy; r.size.height -= dy
+                    case .right:       r.size.width += dx
+                    case .bottomRight: r.size.width += dx; r.size.height += dy
+                    case .bottom:      r.size.height += dy
+                    case .bottomLeft:  r.origin.x += dx; r.size.width -= dx; r.size.height += dy
+                    case .left:        r.origin.x += dx; r.size.width -= dx
+                    }
+                    if event.modifierFlags.contains(.shift), dragStartRect.height > 0 {
+                        r.size.height = r.size.width / (dragStartRect.width / dragStartRect.height)
+                    }
+                    r.size.width = max(4, r.size.width)
+                    r.size.height = max(4, r.size.height)
+                    s.rect = r.integral
+                    activeShape = s
+                    needsDisplay = true
+                } else if isDraggingShape {
+                    var moved = dragStartRect.offsetBy(dx: dx, dy: dy)
+                    if shouldSnap {
+                        let snap = SnapEngine.snapMove(rect: moved, canvasSize: canvasSize, zoom: zoom)
+                        moved = snap.rect
+                        activeVerticalGuides = snap.verticalGuides
+                        activeHorizontalGuides = snap.horizontalGuides
+                    }
+                    s.rect = moved
+                    activeShape = s
+                    needsDisplay = true
+                }
+            } else if let start = shapeStartPoint {
+                shapeCurrentPoint = constrainShapePoint(
+                    start: start,
+                    current: imgPt,
+                    tool: state.activeTool,
+                    shiftHeld: event.modifierFlags.contains(.shift)
+                )
+                needsDisplay = true
+            }
+
+        case .rectSelect, .ellipseSelect, .gradient:
             if let start = shapeStartPoint {
                 shapeCurrentPoint = constrainShapePoint(
                     start: start,
@@ -1202,31 +1584,45 @@ final class CanvasView: NSView {
                 onDocumentEdited?()
             }
 
+        case .text:
+            isDraggingText = false
+            dragStartImagePoint = nil
+            activeVerticalGuides = []
+            activeHorizontalGuides = []
+            needsDisplay = true
+
         case .line, .rectangle, .ellipse:
-            if let layer = doc.activeLayer, let start = shapeStartPoint, let end = shapeCurrentPoint {
-                let strokeColor = useSecondaryColor ? state.secondaryColor : state.primaryColor
-                let fillColor = useSecondaryColor ? state.primaryColor : state.secondaryColor
-                let effectiveFill = (state.fillMode == .fill) ? strokeColor : fillColor
-                let dirty = DrawingEngine.drawShape(
-                    on: layer,
-                    tool: state.activeTool,
-                    shapeKind: state.shapeKind,
-                    from: start,
-                    to: end,
-                    strokeColor: strokeColor,
-                    fillColor: effectiveFill,
-                    lineWidth: state.brushSize,
-                    fillMode: state.fillMode,
-                    antialiasing: state.antialiasing,
-                    selection: doc.selection
+            activeVerticalGuides = []
+            activeHorizontalGuides = []
+            if activeShape != nil {
+                activeShapeHandle = nil
+                activeCurveNubIndex = nil
+                isDraggingShape = false
+                dragStartImagePoint = nil
+                needsDisplay = true
+            } else if let start = shapeStartPoint, let end = shapeCurrentPoint {
+                let rect = CGRect(
+                    x: min(start.x, end.x),
+                    y: min(start.y, end.y),
+                    width: abs(end.x - start.x),
+                    height: abs(end.y - start.y)
                 )
-                layer.markPixelsModified()
-                doc.recordHistory(state.activeTool == .rectangle ? state.shapeKind.rawValue : state.activeTool.rawValue)
+                if state.activeTool == .line || (rect.width >= 2 && rect.height >= 2) {
+                    let c1 = CGPoint(x: start.x + (end.x - start.x) / 3.0, y: start.y + (end.y - start.y) / 3.0)
+                    let c2 = CGPoint(x: start.x + (end.x - start.x) * 2.0 / 3.0, y: start.y + (end.y - start.y) * 2.0 / 3.0)
+                    activeShape = ActiveShapeSession(
+                        tool: state.activeTool,
+                        rect: rect,
+                        p0: start,
+                        p1: end,
+                        ctrl1: c1,
+                        ctrl2: c2,
+                        useSecondary: useSecondaryColor
+                    )
+                }
                 shapeStartPoint = nil
                 shapeCurrentPoint = nil
-                recomposite(in: dirty)
                 needsDisplay = true
-                onDocumentEdited?()
             }
 
         case .rectSelect, .ellipseSelect:
@@ -1484,6 +1880,16 @@ final class CanvasView: NSView {
             ctx.restoreGState()
         }
 
+        // Live on-canvas draggable Shape / Line-Curve with handles
+        if let s = activeShape, let state = toolState {
+            drawActiveShapeOverlay(in: ctx, session: s, state: state)
+        }
+
+        // Live on-canvas draggable Text box with move nub
+        if let t = activeText, let state = toolState {
+            drawActiveTextOverlay(in: ctx, session: t, state: state)
+        }
+
         // Live shape or selection preview overlay while dragging
         if isDrawing, let state = toolState {
             if let start = shapeStartPoint, let end = shapeCurrentPoint {
@@ -1526,6 +1932,122 @@ final class CanvasView: NSView {
         ctx.setStrokeColor(NSColor.separatorColor.cgColor)
         ctx.setLineWidth(1)
         ctx.stroke(destRect.insetBy(dx: -0.5, dy: -0.5))
+    }
+
+    private func drawActiveShapeOverlay(in ctx: CGContext, session s: ActiveShapeSession, state: ToolState) {
+        let strokeColor = s.useSecondary ? state.secondaryColor : state.primaryColor
+        let fillColor = s.useSecondary ? state.primaryColor : state.secondaryColor
+        let effectiveFill = (state.fillMode == .fill) ? strokeColor : fillColor
+
+        ctx.saveGState()
+        ctx.setShouldAntialias(state.antialiasing)
+        ctx.setLineWidth(max(1, state.brushSize * zoom))
+        ctx.setLineCap(.round)
+        ctx.setStrokeColor(strokeColor.cgColor)
+        ctx.setFillColor(effectiveFill.cgColor)
+
+        if s.tool == .line {
+            let vp0 = convertImagePointToView(s.p0)
+            let vc1 = convertImagePointToView(s.ctrl1)
+            let vc2 = convertImagePointToView(s.ctrl2)
+            let vp1 = convertImagePointToView(s.p1)
+            ctx.move(to: vp0)
+            ctx.addCurve(to: vp1, control1: vc1, control2: vc2)
+            ctx.strokePath()
+
+            // Guide lines to control nubs + 4 draggable circular nubs
+            ctx.setLineWidth(1.0)
+            ctx.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.6).cgColor)
+            ctx.setLineDash(phase: 0, lengths: [3, 3])
+            ctx.move(to: vp0); ctx.addLine(to: vc1)
+            ctx.move(to: vp1); ctx.addLine(to: vc2)
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+
+            for (i, pt) in [vp0, vc1, vc2, vp1].enumerated() {
+                let r: CGFloat = (i == 0 || i == 3) ? 5.0 : 4.5
+                let nr = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
+                ctx.setFillColor((i == 1 || i == 2 ? NSColor.systemCyan : NSColor.white).cgColor)
+                ctx.fillEllipse(in: nr)
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.strokeEllipse(in: nr)
+            }
+        } else {
+            let vRect = convertImageRectToView(s.rect)
+            let kind: ShapeKind = (s.tool == .ellipse) ? .ellipse : state.shapeKind
+            let path = DrawingEngine.shapePath(for: kind, in: vRect)
+            if state.fillMode == .fill || state.fillMode == .fillAndOutline {
+                ctx.addPath(path); ctx.fillPath()
+            }
+            if state.fillMode == .outline || state.fillMode == .fillAndOutline {
+                ctx.addPath(path); ctx.strokePath()
+            }
+
+            // Bounding box + 8 draggable resize handles
+            ctx.setLineWidth(1.0)
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.stroke(vRect)
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineDash(phase: 0, lengths: [4, 4])
+            ctx.stroke(vRect)
+            ctx.setLineDash(phase: 0, lengths: [])
+
+            let handleSize: CGFloat = 7
+            for h in ResizeHandle.allCases {
+                let c = handleCenter(for: h, in: vRect)
+                let hr = CGRect(x: c.x - handleSize * 0.5, y: c.y - handleSize * 0.5, width: handleSize, height: handleSize)
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fill(hr)
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.stroke(hr)
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawActiveTextOverlay(in ctx: CGContext, session t: ActiveTextSession, state: ToolState) {
+        let imgRect = activeTextBoundingRect(t)
+        let vRect = convertImageRectToView(imgRect)
+
+        // Render live text scaled at current zoom
+        var traits: NSFontTraitMask = []
+        if state.isBold { traits.insert(.boldFontMask) }
+        if state.isItalic { traits.insert(.italicFontMask) }
+        let baseFont = NSFont.systemFont(ofSize: state.fontSize * zoom, weight: state.isBold ? .bold : .regular)
+        let font = NSFontManager.shared.convert(baseFont, toHaveTrait: traits)
+        let color = t.useSecondary ? state.secondaryColor : state.primaryColor
+
+        let displayStr = t.text.isEmpty ? "Type text…" : t.text
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: t.text.isEmpty ? NSColor.secondaryLabelColor.withAlphaComponent(0.6) : color
+        ]
+        (displayStr as NSString).draw(at: NSPoint(x: vRect.minX, y: vRect.minY), withAttributes: attrs)
+
+        // Dashed frame around live text + Paint.NET-style draggable move nub at bottom-right
+        ctx.saveGState()
+        ctx.setLineWidth(1.0)
+        ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+        ctx.setLineDash(phase: 0, lengths: [4, 3])
+        ctx.stroke(vRect.insetBy(dx: -3, dy: -3))
+        ctx.setLineDash(phase: 0, lengths: [])
+
+        // Blinking-style caret at end if empty or active
+        let caretX = t.text.isEmpty ? vRect.minX + 1 : vRect.maxX - 2
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.move(to: CGPoint(x: caretX, y: vRect.minY + 2))
+        ctx.addLine(to: CGPoint(x: caretX, y: vRect.maxY - 2))
+        ctx.strokePath()
+
+        // Draggable 4-way move nub
+        let nub = CGRect(x: vRect.maxX + 2, y: vRect.minY - 14, width: 12, height: 12)
+        ctx.setFillColor(NSColor.controlAccentColor.cgColor)
+        ctx.fillEllipse(in: nub)
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(1.2)
+        ctx.strokeEllipse(in: nub)
+        ctx.restoreGState()
     }
 
     private func drawShapePreview(in ctx: CGContext, start: CGPoint, end: CGPoint, state: ToolState) {

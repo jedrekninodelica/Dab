@@ -66,9 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Edit Menu
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: #selector(undoEdit(_:)), keyEquivalent: "z")
-        let redo = editMenu.addItem(withTitle: "Redo", action: #selector(redoEdit(_:)), keyEquivalent: "Z")
-        redo.keyEquivalentModifierMask = [.command, .shift]
+        let undoItem = editMenu.addItem(withTitle: "Undo", action: #selector(undoEdit(_:)), keyEquivalent: "z")
+        undoItem.target = self
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: #selector(redoEdit(_:)), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        redoItem.target = self
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Cut", action: #selector(cutEdit(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(copyEdit(_:)), keyEquivalent: "c")

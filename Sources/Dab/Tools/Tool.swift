@@ -72,20 +72,44 @@ enum ToolKind: String, CaseIterable {
         case .magicWand: return "wand.and.stars"
         case .move: return "arrow.up.and.down.and.arrow.left.and.right"
         case .moveSelection: return "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
-        case .pan: return "hand.raised"
+        case .pan: return "hand.raised.fill"
         case .zoom: return "magnifyingglass"
-        case .brush: return "paintbrush.pointed"
+        case .brush: return "paintbrush.pointed.fill"
         case .pencil: return "pencil"
-        case .eraser: return "eraser"
+        case .eraser: return "eraser.fill"
         case .bucketFill: return "drop.fill"
         case .gradient: return "circle.lefthalf.filled"
-        case .colorPicker: return "eyedropper"
-        case .cloneStamp: return "stamp"
-        case .recolor: return "paintpalette"
+        case .colorPicker: return "eyedropper.halffull"
+        case .cloneStamp: return "square.on.square.dashed"
+        case .recolor: return "paintpalette.fill"
         case .line: return "line.diagonal"
-        case .rectangle: return "square.on.circle"
-        case .ellipse: return "circle"
+        case .rectangle: return "square.on.circle.fill"
+        case .ellipse: return "circle.fill"
         case .text: return "textformat"
+        }
+    }
+
+    /// Paint.NET-inspired color coding so every tool is recognizable at a glance.
+    var iconColor: NSColor {
+        switch self {
+        case .rectSelect, .ellipseSelect, .lassoSelect: return .systemBlue
+        case .magicWand: return .systemYellow
+        case .move: return .systemGreen
+        case .moveSelection: return .systemTeal
+        case .pan: return .systemOrange
+        case .zoom: return .systemCyan
+        case .bucketFill: return .systemIndigo
+        case .gradient: return .systemPurple
+        case .brush: return .systemOrange
+        case .eraser: return .systemPink
+        case .pencil: return .systemYellow
+        case .colorPicker: return .systemMint
+        case .cloneStamp: return .systemBrown
+        case .recolor: return .systemPurple
+        case .text: return .labelColor
+        case .line: return .systemRed
+        case .rectangle: return .systemBlue
+        case .ellipse: return .systemTeal
         }
     }
 

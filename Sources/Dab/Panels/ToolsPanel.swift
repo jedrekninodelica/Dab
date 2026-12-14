@@ -68,10 +68,15 @@ final class ToolsPanel: NSView {
 
     private func makeToolButton(for tool: ToolKind) -> NSButton {
         let btn = NSButton()
-        btn.image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.rawValue)
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        btn.image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.rawValue)?
+            .withSymbolConfiguration(config)
         btn.imagePosition = .imageOnly
         btn.bezelStyle = .recessed
         btn.setButtonType(.pushOnPushOff)
+        btn.contentTintColor = tool.iconColor
+        btn.wantsLayer = true
+        btn.layer?.cornerRadius = 5
         btn.target = self
         btn.action = #selector(toolClicked(_:))
         btn.tag = ToolKind.allCases.firstIndex(of: tool) ?? 0
@@ -79,8 +84,8 @@ final class ToolsPanel: NSView {
         btn.toolTip = "\(tool.rawValue)\(shortcutText)"
         btn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            btn.widthAnchor.constraint(equalToConstant: 26),
-            btn.heightAnchor.constraint(equalToConstant: 26)
+            btn.widthAnchor.constraint(equalToConstant: 28),
+            btn.heightAnchor.constraint(equalToConstant: 28)
         ])
         return btn
     }
@@ -96,7 +101,14 @@ final class ToolsPanel: NSView {
         for (tool, btn) in buttons {
             let isSelected = (tool == toolState.activeTool)
             btn.state = isSelected ? .on : .off
-            btn.contentTintColor = isSelected ? .controlAccentColor : .labelColor
+            btn.contentTintColor = tool.iconColor
+            btn.layer?.backgroundColor = isSelected
+                ? NSColor.controlAccentColor.withAlphaComponent(0.24).cgColor
+                : NSColor.clear.cgColor
+            btn.layer?.borderWidth = isSelected ? 1.0 : 0.0
+            btn.layer?.borderColor = isSelected
+                ? NSColor.controlAccentColor.cgColor
+                : NSColor.clear.cgColor
         }
     }
 }

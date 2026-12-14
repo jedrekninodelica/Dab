@@ -76,15 +76,11 @@ final class MainWindowController: NSWindowController {
         // 3. Left Docked Tools Sidebar
         toolsPanel.translatesAutoresizingMaskIntoConstraints = false
 
-        // 4. Right Docked Inspector Sidebar (Layers / History / Colors)
-        let rightSidebar = NSStackView()
-        rightSidebar.orientation = .vertical
-        rightSidebar.alignment = .width
-        rightSidebar.distribution = .fillEqually
-        rightSidebar.spacing = 1
+        // 4. Right Docked Inspector Sidebar (explicit edge-to-edge Auto Layout — no NSStackView width bugs!)
+        let rightSidebar = NSView()
         rightSidebar.translatesAutoresizingMaskIntoConstraints = false
         rightSidebar.wantsLayer = true
-        rightSidebar.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        rightSidebar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
 
         layersPanel.translatesAutoresizingMaskIntoConstraints = false
         layersPanel.onLayersChanged = { [weak self] in
@@ -105,9 +101,37 @@ final class MainWindowController: NSWindowController {
         }
 
         colorsPanel.translatesAutoresizingMaskIntoConstraints = false
-        rightSidebar.addArrangedSubview(layersPanel)
-        rightSidebar.addArrangedSubview(historyPanel)
-        rightSidebar.addArrangedSubview(colorsPanel)
+        let sepLayersHist = makeHorizontalSeparator()
+        let sepHistColors = makeHorizontalSeparator()
+
+        for v in [layersPanel, sepLayersHist, historyPanel, sepHistColors, colorsPanel] {
+            rightSidebar.addSubview(v)
+        }
+
+        NSLayoutConstraint.activate([
+            layersPanel.topAnchor.constraint(equalTo: rightSidebar.topAnchor),
+            layersPanel.leadingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+            layersPanel.trailingAnchor.constraint(equalTo: rightSidebar.trailingAnchor),
+
+            sepLayersHist.topAnchor.constraint(equalTo: layersPanel.bottomAnchor),
+            sepLayersHist.leadingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+            sepLayersHist.trailingAnchor.constraint(equalTo: rightSidebar.trailingAnchor),
+
+            historyPanel.topAnchor.constraint(equalTo: sepLayersHist.bottomAnchor),
+            historyPanel.leadingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+            historyPanel.trailingAnchor.constraint(equalTo: rightSidebar.trailingAnchor),
+            historyPanel.heightAnchor.constraint(equalTo: layersPanel.heightAnchor),
+
+            sepHistColors.topAnchor.constraint(equalTo: historyPanel.bottomAnchor),
+            sepHistColors.leadingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+            sepHistColors.trailingAnchor.constraint(equalTo: rightSidebar.trailingAnchor),
+
+            colorsPanel.topAnchor.constraint(equalTo: sepHistColors.bottomAnchor),
+            colorsPanel.bottomAnchor.constraint(equalTo: rightSidebar.bottomAnchor),
+            colorsPanel.leadingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+            colorsPanel.trailingAnchor.constraint(equalTo: rightSidebar.trailingAnchor),
+            colorsPanel.heightAnchor.constraint(equalToConstant: 204)
+        ])
 
         // 5. Center Canvas + Rulers
         canvasView.translatesAutoresizingMaskIntoConstraints = false
@@ -335,14 +359,23 @@ final class MainWindowController: NSWindowController {
 
         toolState.onChange = { [weak self] in
             guard let self else { return }
-            if self.toolState.activeTool != .move && self.canvasView.hasFloatingTransform {
+            let active = self.toolState.activeTool
+            if active != .move {
                 self.canvasView.commitFloatingIfNeeded(clearSelectionAfter: false)
+            }
+            if active != .text {
+                self.canvasView.commitActiveTextIfNeeded()
+            }
+            if active != .line && active != .rectangle && active != .ellipse {
+                self.canvasView.commitActiveShapeIfNeeded()
             }
             self.toolsPanel.syncSelection()
             self.toolOptionsBar.rebuildForActiveTool()
+            self.canvasView.needsDisplay = true
         }
         toolState.onColorChange = { [weak self] in
             self?.colorsPanel.syncFromState()
+            self?.canvasView.needsDisplay = true
         }
 
         canvasView.onZoomChanged = { [weak self] zoom in
@@ -400,6 +433,12 @@ final class MainWindowController: NSWindowController {
             for url in urls {
                 self?.openURL(url)
             }
+        }
+        canvasView.onUndoRequested = { [weak self] in
+            self?.undoAction(nil)
+        }
+        canvasView.onRedoRequested = { [weak self] in
+            self?.redoAction(nil)
         }
     }
 

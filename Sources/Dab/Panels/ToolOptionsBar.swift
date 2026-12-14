@@ -274,7 +274,7 @@ final class ToolOptionsBar: NSView {
             addGroup("Font Size:", fontSizeSlider, fontSizeLabel)
             stack.addArrangedSubview(boldButton)
             stack.addArrangedSubview(italicButton)
-            stack.addArrangedSubview(makeHint("Click canvas to place text"))
+            stack.addArrangedSubview(makeHint("Click canvas & type  •  Drag text or nub to move  •  Esc / click outside to commit"))
 
         case .colorPicker:
             stack.addArrangedSubview(makeHint("Left-click: Primary color  •  Right-click: Secondary color"))
