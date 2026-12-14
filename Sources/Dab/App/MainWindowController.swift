@@ -666,6 +666,56 @@ final class MainWindowController: NSWindowController {
         runInstantFilter(label: "Sepia") { Adjustments.applySepia(to: $0) }
     }
 
+    @objc func autoLevelAction(_ sender: Any?) {
+        runInstantFilter(label: "Auto-Level") { Adjustments.applyAutoLevel(to: $0) }
+    }
+
+    @objc func exposureAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Exposure",
+            params: [
+                SliderParam(name: "Exposure:", min: -3.0, max: 3.0, initial: 0.0) { String(format: "%+.2f EV", $0) }
+            ]
+        ) { img, vals in
+            Adjustments.applyExposure(to: img, ev: CGFloat(vals[0]))
+        }
+    }
+
+    @objc func shadowsHighlightsAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Shadows / Highlights",
+            params: [
+                SliderParam(name: "Shadows:", min: -1.0, max: 1.0, initial: 0.0) { String(format: "%+.0f%%", $0 * 100) },
+                SliderParam(name: "Highlights:", min: 0.0, max: 1.0, initial: 1.0) { String(format: "%.0f%%", $0 * 100) }
+            ]
+        ) { img, vals in
+            Adjustments.applyShadowsHighlights(to: img, shadows: CGFloat(vals[0]), highlights: CGFloat(vals[1]))
+        }
+    }
+
+    @objc func posterizeAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Posterize",
+            params: [
+                SliderParam(name: "Levels:", min: 2, max: 32, initial: 6) { "\(Int(round($0)))" }
+            ]
+        ) { img, vals in
+            Adjustments.applyPosterize(to: img, levels: CGFloat(vals[0]))
+        }
+    }
+
+    @objc func temperatureTintAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Temperature / Tint",
+            params: [
+                SliderParam(name: "Temp:", min: 2500, max: 11000, initial: 6500) { "\(Int(round($0))) K" },
+                SliderParam(name: "Tint:", min: -120, max: 120, initial: 0) { String(format: "%+.0f", $0) }
+            ]
+        ) { img, vals in
+            Adjustments.applyTemperatureTint(to: img, temperature: CGFloat(vals[0]), tint: CGFloat(vals[1]))
+        }
+    }
+
     // MARK: - Effects (Step 8)
 
     private func runAsyncEffect(

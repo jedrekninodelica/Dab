@@ -107,6 +107,57 @@ enum Adjustments {
         return ciContext.createCGImage(out, from: input.extent)
     }
 
+    static func applyAutoLevel(to image: CGImage) -> CGImage? {
+        var current = CIImage(cgImage: image)
+        let extent = current.extent
+        let filters = current.autoAdjustmentFilters(options: [.redEye: false])
+        for filter in filters {
+            filter.setValue(current, forKey: kCIInputImageKey)
+            if let out = filter.outputImage {
+                current = out
+            }
+        }
+        return ciContext.createCGImage(current, from: extent)
+    }
+
+    static func applyExposure(to image: CGImage, ev: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIExposureAdjust") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(ev, forKey: kCIInputEVKey)
+        guard let out = filter.outputImage else { return nil }
+        return ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyShadowsHighlights(to image: CGImage, shadows: CGFloat, highlights: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIHighlightShadowAdjust") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(shadows, forKey: "inputShadowAmount")
+        filter.setValue(highlights, forKey: "inputHighlightAmount")
+        guard let out = filter.outputImage else { return nil }
+        return ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyPosterize(to image: CGImage, levels: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIColorPosterize") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(max(2, round(levels)), forKey: "inputLevels")
+        guard let out = filter.outputImage else { return nil }
+        return ciContext.createCGImage(out, from: input.extent)
+    }
+
+    static func applyTemperatureTint(to image: CGImage, temperature: CGFloat, tint: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CITemperatureAndTint") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: 6500, y: 0), forKey: "inputNeutral")
+        filter.setValue(CIVector(x: temperature, y: tint), forKey: "inputTargetNeutral")
+        guard let out = filter.outputImage else { return nil }
+        return ciContext.createCGImage(out, from: input.extent)
+    }
+
     // MARK: - Selection-Aware Layer Application
 
     /// Draws `filtered` onto `layer`, clipping to `selection` if present (leaving unselected pixels intact).

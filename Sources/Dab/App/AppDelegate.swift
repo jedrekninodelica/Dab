@@ -130,10 +130,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Adjustments Menu
         let adjMenuItem = NSMenuItem()
         let adjMenu = NSMenu(title: "Adjustments")
+        let autoLvl = adjMenu.addItem(withTitle: "Auto-Level", action: #selector(autoLevel(_:)), keyEquivalent: "L")
+        autoLvl.keyEquivalentModifierMask = [.command, .shift]
+        adjMenu.addItem(.separator())
         adjMenu.addItem(withTitle: "Brightness / Contrast…", action: #selector(brightnessContrast(_:)), keyEquivalent: "")
         adjMenu.addItem(withTitle: "Hue / Saturation…", action: #selector(hueSaturation(_:)), keyEquivalent: "")
-        adjMenu.addItem(withTitle: "Levels…", action: #selector(levels(_:)), keyEquivalent: "l").keyEquivalentModifierMask = [.command, .shift]
+        adjMenu.addItem(withTitle: "Exposure…", action: #selector(exposure(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Shadows / Highlights…", action: #selector(shadowsHighlights(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Temperature / Tint…", action: #selector(temperatureTint(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Levels…", action: #selector(levels(_:)), keyEquivalent: "")
         adjMenu.addItem(withTitle: "Curves…", action: #selector(curves(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Posterize…", action: #selector(posterize(_:)), keyEquivalent: "")
         adjMenu.addItem(.separator())
         let invertItem = adjMenu.addItem(withTitle: "Invert Colors", action: #selector(invertColors(_:)), keyEquivalent: "I")
         invertItem.keyEquivalentModifierMask = [.command, .shift]
@@ -325,6 +332,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func sepia(_ sender: Any?) {
         mainWindowController?.sepiaAction(sender)
+    }
+
+    @objc private func autoLevel(_ sender: Any?) {
+        mainWindowController?.autoLevelAction(sender)
+    }
+
+    @objc private func exposure(_ sender: Any?) {
+        mainWindowController?.exposureAction(sender)
+    }
+
+    @objc private func shadowsHighlights(_ sender: Any?) {
+        mainWindowController?.shadowsHighlightsAction(sender)
+    }
+
+    @objc private func posterize(_ sender: Any?) {
+        mainWindowController?.posterizeAction(sender)
+    }
+
+    @objc private func temperatureTint(_ sender: Any?) {
+        mainWindowController?.temperatureTintAction(sender)
     }
 
     @objc private func gaussianBlur(_ sender: Any?) {
