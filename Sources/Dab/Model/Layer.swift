@@ -6,21 +6,35 @@ import UniformTypeIdentifiers
 enum LayerBlendMode: String, Codable, CaseIterable {
     case normal = "Normal"
     case multiply = "Multiply"
-    case screen = "Screen"
+    case additive = "Additive"
+    case colorBurn = "Color Burn"
+    case colorDodge = "Color Dodge"
     case overlay = "Overlay"
-    case darken = "Darken"
-    case lighten = "Lighten"
+    case softLight = "Soft Light"
+    case hardLight = "Hard Light"
     case difference = "Difference"
+    case negation = "Negation"
+    case lighten = "Lighten"
+    case darken = "Darken"
+    case screen = "Screen"
+    case xor = "XOR"
 
     var cgBlendMode: CGBlendMode {
         switch self {
         case .normal: return .normal
         case .multiply: return .multiply
-        case .screen: return .screen
+        case .additive: return .plusLighter
+        case .colorBurn: return .colorBurn
+        case .colorDodge: return .colorDodge
         case .overlay: return .overlay
-        case .darken: return .darken
-        case .lighten: return .lighten
+        case .softLight: return .softLight
+        case .hardLight: return .hardLight
         case .difference: return .difference
+        case .negation: return .exclusion
+        case .lighten: return .lighten
+        case .darken: return .darken
+        case .screen: return .screen
+        case .xor: return .xor
         }
     }
 }

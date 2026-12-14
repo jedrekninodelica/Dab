@@ -114,6 +114,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         layersMenu.addItem(.separator())
         let mergeDown = layersMenu.addItem(withTitle: "Merge Layer Down", action: #selector(mergeLayerDown(_:)), keyEquivalent: "M")
         mergeDown.keyEquivalentModifierMask = [.command, .shift]
+        let flatten = layersMenu.addItem(withTitle: "Flatten", action: #selector(flattenImage(_:)), keyEquivalent: "F")
+        flatten.keyEquivalentModifierMask = [.command, .shift]
+        layersMenu.addItem(.separator())
+        layersMenu.addItem(withTitle: "Import from File…", action: #selector(importLayerFromFile(_:)), keyEquivalent: "")
+        layersMenu.addItem(.separator())
+        layersMenu.addItem(withTitle: "Flip Layer Horizontal", action: #selector(flipLayerHorizontal(_:)), keyEquivalent: "")
+        layersMenu.addItem(withTitle: "Flip Layer Vertical", action: #selector(flipLayerVertical(_:)), keyEquivalent: "")
         layersMenu.addItem(.separator())
         layersMenu.addItem(withTitle: "Move Layer Up", action: #selector(moveLayerUp(_:)), keyEquivalent: "]")
         layersMenu.addItem(withTitle: "Move Layer Down", action: #selector(moveLayerDown(_:)), keyEquivalent: "[")
@@ -250,6 +257,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func mergeLayerDown(_ sender: Any?) {
         mainWindowController?.mergeLayerDownAction(sender)
+    }
+
+    @objc private func flattenImage(_ sender: Any?) {
+        mainWindowController?.flattenImageAction(sender)
+    }
+
+    @objc private func importLayerFromFile(_ sender: Any?) {
+        mainWindowController?.importLayerFromFileAction(sender)
+    }
+
+    @objc private func flipLayerHorizontal(_ sender: Any?) {
+        mainWindowController?.flipLayerHorizontalAction(sender)
+    }
+
+    @objc private func flipLayerVertical(_ sender: Any?) {
+        mainWindowController?.flipLayerVerticalAction(sender)
     }
 
     @objc private func selectAllSelection(_ sender: Any?) {

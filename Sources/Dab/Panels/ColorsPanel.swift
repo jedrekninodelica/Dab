@@ -7,11 +7,14 @@ final class ColorsPanel: NSView {
     private let primaryWell = NSColorWell()
     private let secondaryWell = NSColorWell()
     private let hexField = NSTextField()
+    private let alphaSlider = NSSlider(value: 255, minValue: 0, maxValue: 255, target: nil, action: nil)
+    private let alphaValueLabel = NSTextField(labelWithString: "255")
 
     private static let paletteHex: [String] = [
         "#000000", "#404040", "#808080", "#C0C0C0", "#FFFFFF", "#FF0000", "#FF6A00", "#FFD800",
-        "#00FF21", "#00FFFF", "#0094FF", "#0026FF", "#B200FF", "#FF00DC", "#7F0000", "#7F3300",
-        "#7F6A00", "#007F0E", "#007F7F", "#004A7F", "#00137F", "#57007F", "#7F006E", "#FF7F7F"
+        "#B6FF00", "#4CFF00", "#00FF90", "#00FFFF", "#0094FF", "#0026FF", "#4800FF", "#B200FF",
+        "#FF00DC", "#FF006E", "#7F0000", "#7F3300", "#7F6A00", "#5B7F00", "#007F0E", "#007F46",
+        "#007F7F", "#004A7F", "#00137F", "#21007F", "#57007F", "#7F006E", "#FF7F7F", "#FFE97F"
     ]
 
     init(toolState: ToolState) {
@@ -81,13 +84,32 @@ final class ColorsPanel: NSView {
         hexRow.alignment = .centerY
         hexRow.translatesAutoresizingMaskIntoConstraints = false
 
-        // 3 rows × 8 columns quick palette
+        // Opacity / Alpha (0-255, Paint.NET style)
+        let alphaLabel = NSTextField(labelWithString: "Alpha:")
+        alphaLabel.font = .systemFont(ofSize: 11)
+        alphaLabel.textColor = .secondaryLabelColor
+        alphaSlider.controlSize = .mini
+        alphaSlider.isContinuous = true
+        alphaSlider.target = self
+        alphaSlider.action = #selector(alphaChanged(_:))
+        alphaValueLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        alphaValueLabel.textColor = .secondaryLabelColor
+        alphaValueLabel.alignment = .right
+        alphaValueLabel.widthAnchor.constraint(equalToConstant: 26).isActive = true
+
+        let alphaRow = NSStackView(views: [alphaLabel, alphaSlider, alphaValueLabel])
+        alphaRow.orientation = .horizontal
+        alphaRow.spacing = 4
+        alphaRow.alignment = .centerY
+        alphaRow.translatesAutoresizingMaskIntoConstraints = false
+
+        // 4 rows × 8 columns quick palette (32 colors)
         let paletteStack = NSStackView()
         paletteStack.orientation = .vertical
         paletteStack.spacing = 3
         paletteStack.translatesAutoresizingMaskIntoConstraints = false
 
-        for r in 0..<3 {
+        for r in 0..<4 {
             let row = NSStackView()
             row.orientation = .horizontal
             row.spacing = 3
@@ -96,10 +118,12 @@ final class ColorsPanel: NSView {
                 let hex = Self.paletteHex[r * 8 + c]
                 let swatch = SwatchButton(color: Self.color(fromHex: hex) ?? .black) { [weak self] color, isSecondary in
                     guard let self else { return }
+                    let alpha = CGFloat(self.alphaSlider.doubleValue) / 255.0
+                    let cWithAlpha = color.withAlphaComponent(alpha)
                     if isSecondary {
-                        self.toolState.secondaryColor = color
+                        self.toolState.secondaryColor = cWithAlpha
                     } else {
-                        self.toolState.primaryColor = color
+                        self.toolState.primaryColor = cWithAlpha
                     }
                     self.syncFromState()
                 }
@@ -108,7 +132,7 @@ final class ColorsPanel: NSView {
             paletteStack.addArrangedSubview(row)
         }
 
-        for v in [header, topRow, hexRow, paletteStack] {
+        for v in [header, topRow, hexRow, alphaRow, paletteStack] {
             addSubview(v)
         }
 
@@ -125,11 +149,15 @@ final class ColorsPanel: NSView {
             topRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             topRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
 
-            hexRow.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 6),
+            hexRow.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 5),
             hexRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             hexRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
 
-            paletteStack.topAnchor.constraint(equalTo: hexRow.bottomAnchor, constant: 8),
+            alphaRow.topAnchor.constraint(equalTo: hexRow.bottomAnchor, constant: 5),
+            alphaRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            alphaRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+
+            paletteStack.topAnchor.constraint(equalTo: alphaRow.bottomAnchor, constant: 6),
             paletteStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             paletteStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
         ])
@@ -139,6 +167,16 @@ final class ColorsPanel: NSView {
         primaryWell.color = toolState.primaryColor
         secondaryWell.color = toolState.secondaryColor
         hexField.stringValue = Self.hexString(from: toolState.primaryColor)
+        let alpha255 = Int(round((toolState.primaryColor.usingColorSpace(.deviceRGB)?.alphaComponent ?? 1.0) * 255))
+        alphaSlider.doubleValue = Double(alpha255)
+        alphaValueLabel.stringValue = "\(alpha255)"
+    }
+
+    @objc private func alphaChanged(_ sender: NSSlider) {
+        let val = Int(round(sender.doubleValue))
+        alphaValueLabel.stringValue = "\(val)"
+        toolState.primaryColor = toolState.primaryColor.withAlphaComponent(CGFloat(val) / 255.0)
+        primaryWell.color = toolState.primaryColor
     }
 
     @objc private func primaryWellChanged(_ sender: NSColorWell) {

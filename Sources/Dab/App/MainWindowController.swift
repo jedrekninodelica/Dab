@@ -960,6 +960,54 @@ final class MainWindowController: NSWindowController {
     @objc func moveLayerDownAction(_ sender: Any?) { layersPanel.moveDownAction(sender) }
     @objc func mergeLayerDownAction(_ sender: Any?) { layersPanel.mergeDownAction(sender) }
 
+    @objc func flattenImageAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        canvasView.commitFloatingIfNeeded(clearSelectionAfter: true)
+        doc.flatten()
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+        updateStatusBar()
+    }
+
+    @objc func importLayerFromFileAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic, .gif, .bmp]
+        guard panel.runModal() == .OK, let url = panel.url,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return }
+
+        canvasView.commitFloatingIfNeeded(clearSelectionAfter: false)
+        doc.addLayer(name: url.deletingPathExtension().lastPathComponent)
+        layersPanel.reload()
+        updateStatusBar()
+        toolState.activeTool = .move
+        canvasView.beginFloatingPaste(image: cgImage)
+    }
+
+    @objc func flipLayerHorizontalAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        doc.flipActiveLayer(horizontal: true)
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+    }
+
+    @objc func flipLayerVerticalAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        doc.flipActiveLayer(horizontal: false)
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+    }
+
     // MARK: - Document Tabs & State
 
     func addDocument(_ doc: DabDocument) {

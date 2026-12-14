@@ -140,6 +140,35 @@ final class DabDocument {
         return true
     }
 
+    func flatten() {
+        guard layers.count > 1, let composite = compositeImage(),
+              let flat = Layer(name: "Background", width: width, height: height)
+        else { return }
+        flat.draw(image: composite)
+        layers = [flat]
+        activeLayerIndex = 0
+        recordHistory("Flatten")
+    }
+
+    func flipActiveLayer(horizontal: Bool) {
+        guard let layer = activeLayer, let img = layer.makeImage() else { return }
+        let ctx = layer.context
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.saveGState()
+        ctx.clear(rect)
+        if horizontal {
+            ctx.translateBy(x: CGFloat(width), y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        } else {
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+        }
+        ctx.draw(img, in: rect)
+        ctx.restoreGState()
+        layer.markPixelsModified()
+        recordHistory(horizontal ? "Flip Layer Horizontal" : "Flip Layer Vertical")
+    }
+
     /// Flattens all visible layers into a single CGImage respecting opacity and blend modes.
     func compositeImage(backgroundFill: NSColor? = nil) -> CGImage? {
         guard let ctx = CGContext(
