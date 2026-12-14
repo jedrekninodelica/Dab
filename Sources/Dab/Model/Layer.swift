@@ -97,6 +97,64 @@ final class Layer {
         context.makeImage()
     }
 
+    func duplicate(nameSuffix: String = " Copy") -> Layer? {
+        guard let copy = Layer(
+            name: name + nameSuffix,
+            width: width,
+            height: height,
+            opacity: opacity,
+            isVisible: isVisible,
+            blendMode: blendMode
+        ) else {
+            return nil
+        }
+        if let src = context.data, let dst = copy.context.data {
+            memcpy(dst, src, width * height * 4)
+        }
+        return copy
+    }
+
+    func makeThumbnail(size: NSSize = NSSize(width: 28, height: 22)) -> NSImage? {
+        guard let cgImage = makeImage() else { return nil }
+        let thumb = NSImage(size: size)
+        thumb.lockFocus()
+        let rect = NSRect(origin: .zero, size: size)
+        // Tiny checkerboard behind thumbnail
+        NSColor(white: 0.9, alpha: 1).setFill()
+        rect.fill()
+        NSColor(white: 0.75, alpha: 1).setFill()
+        let step: CGFloat = 5
+        var y: CGFloat = 0
+        var row = 0
+        while y < size.height {
+            var x: CGFloat = (row % 2 == 0) ? 0 : step
+            while x < size.width {
+                NSRect(x: x, y: y, width: step, height: step).fill()
+                x += step * 2
+            }
+            y += step
+            row += 1
+        }
+        // Aspect-fit image inside thumbnail
+        let aspect = CGFloat(width) / max(1, CGFloat(height))
+        var drawRect = rect
+        if aspect > size.width / size.height {
+            let h = size.width / aspect
+            drawRect = NSRect(x: 0, y: (size.height - h) * 0.5, width: size.width, height: h)
+        } else {
+            let w = size.height * aspect
+            drawRect = NSRect(x: (size.width - w) * 0.5, y: 0, width: w, height: size.height)
+        }
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.interpolationQuality = .low
+            ctx.draw(cgImage, in: drawRect)
+        }
+        NSColor.separatorColor.setStroke()
+        NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
+        thumb.unlockFocus()
+        return thumb
+    }
+
     func pngData() -> Data? {
         guard let cgImage = makeImage() else { return nil }
         let data = NSMutableData()

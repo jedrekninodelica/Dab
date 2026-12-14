@@ -71,6 +71,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
+        // Layers Menu
+        let layersMenuItem = NSMenuItem()
+        let layersMenu = NSMenu(title: "Layers")
+        let addLayer = layersMenu.addItem(withTitle: "Add New Layer", action: #selector(addLayer(_:)), keyEquivalent: "N")
+        addLayer.keyEquivalentModifierMask = [.command, .shift]
+        let dupLayer = layersMenu.addItem(withTitle: "Duplicate Layer", action: #selector(duplicateLayer(_:)), keyEquivalent: "D")
+        dupLayer.keyEquivalentModifierMask = [.command, .shift]
+        layersMenu.addItem(withTitle: "Delete Layer", action: #selector(deleteLayer(_:)), keyEquivalent: "")
+        layersMenu.addItem(.separator())
+        let mergeDown = layersMenu.addItem(withTitle: "Merge Layer Down", action: #selector(mergeLayerDown(_:)), keyEquivalent: "M")
+        mergeDown.keyEquivalentModifierMask = [.command, .shift]
+        layersMenu.addItem(.separator())
+        layersMenu.addItem(withTitle: "Move Layer Up", action: #selector(moveLayerUp(_:)), keyEquivalent: "]")
+        layersMenu.addItem(withTitle: "Move Layer Down", action: #selector(moveLayerDown(_:)), keyEquivalent: "[")
+        layersMenuItem.submenu = layersMenu
+        mainMenu.addItem(layersMenuItem)
+
         // View Menu
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
@@ -136,5 +153,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePixelGrid(_ sender: Any?) {
         mainWindowController?.togglePixelGridAction(sender)
+    }
+
+    @objc private func addLayer(_ sender: Any?) {
+        mainWindowController?.addLayerAction(sender)
+    }
+
+    @objc private func deleteLayer(_ sender: Any?) {
+        mainWindowController?.deleteLayerAction(sender)
+    }
+
+    @objc private func duplicateLayer(_ sender: Any?) {
+        mainWindowController?.duplicateLayerAction(sender)
+    }
+
+    @objc private func moveLayerUp(_ sender: Any?) {
+        mainWindowController?.moveLayerUpAction(sender)
+    }
+
+    @objc private func moveLayerDown(_ sender: Any?) {
+        mainWindowController?.moveLayerDownAction(sender)
+    }
+
+    @objc private func mergeLayerDown(_ sender: Any?) {
+        mainWindowController?.mergeLayerDownAction(sender)
     }
 }

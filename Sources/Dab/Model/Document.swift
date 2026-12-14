@@ -49,6 +49,88 @@ final class DabDocument {
         return layers[activeLayerIndex]
     }
 
+    // MARK: - Layer Operations
+
+    @discardableResult
+    func addLayer(name: String? = nil) -> Layer? {
+        let layerName = name ?? "Layer \(layers.count + 1)"
+        guard let layer = Layer(name: layerName, width: width, height: height) else { return nil }
+        let insertIndex = min(layers.count, activeLayerIndex + 1)
+        layers.insert(layer, at: insertIndex)
+        activeLayerIndex = insertIndex
+        isDirty = true
+        return layer
+    }
+
+    @discardableResult
+    func deleteActiveLayer() -> Bool {
+        guard layers.count > 1, layers.indices.contains(activeLayerIndex) else { return false }
+        layers.remove(at: activeLayerIndex)
+        activeLayerIndex = max(0, min(activeLayerIndex, layers.count - 1))
+        isDirty = true
+        return true
+    }
+
+    @discardableResult
+    func duplicateActiveLayer() -> Layer? {
+        guard let current = activeLayer, let copy = current.duplicate() else { return nil }
+        let insertIndex = activeLayerIndex + 1
+        layers.insert(copy, at: insertIndex)
+        activeLayerIndex = insertIndex
+        isDirty = true
+        return copy
+    }
+
+    @discardableResult
+    func moveActiveLayerUp() -> Bool {
+        guard activeLayerIndex < layers.count - 1 else { return false }
+        layers.swapAt(activeLayerIndex, activeLayerIndex + 1)
+        activeLayerIndex += 1
+        isDirty = true
+        return true
+    }
+
+    @discardableResult
+    func moveActiveLayerDown() -> Bool {
+        guard activeLayerIndex > 0 else { return false }
+        layers.swapAt(activeLayerIndex, activeLayerIndex - 1)
+        activeLayerIndex -= 1
+        isDirty = true
+        return true
+    }
+
+    func moveLayer(from sourceIndex: Int, to destIndex: Int) {
+        guard layers.indices.contains(sourceIndex),
+              destIndex >= 0, destIndex < layers.count,
+              sourceIndex != destIndex
+        else { return }
+        let activeID = activeLayer?.id
+        let item = layers.remove(at: sourceIndex)
+        layers.insert(item, at: destIndex)
+        if let activeID, let newIdx = layers.firstIndex(where: { $0.id == activeID }) {
+            activeLayerIndex = newIdx
+        }
+        isDirty = true
+    }
+
+    @discardableResult
+    func mergeActiveLayerDown() -> Bool {
+        guard activeLayerIndex > 0, layers.indices.contains(activeLayerIndex) else { return false }
+        let top = layers[activeLayerIndex]
+        let bottom = layers[activeLayerIndex - 1]
+        if top.isVisible, top.opacity > 0, let topImg = top.makeImage() {
+            bottom.context.saveGState()
+            bottom.context.setAlpha(top.opacity)
+            bottom.context.setBlendMode(top.blendMode.cgBlendMode)
+            bottom.context.draw(topImg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            bottom.context.restoreGState()
+        }
+        layers.remove(at: activeLayerIndex)
+        activeLayerIndex -= 1
+        isDirty = true
+        return true
+    }
+
     /// Flattens all visible layers into a single CGImage respecting opacity and blend modes.
     func compositeImage(backgroundFill: NSColor? = nil) -> CGImage? {
         guard let ctx = CGContext(

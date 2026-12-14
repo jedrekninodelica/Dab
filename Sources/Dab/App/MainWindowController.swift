@@ -8,6 +8,7 @@ final class MainWindowController: NSWindowController {
     private let tabStack = NSStackView()
     private let toolOptionsLabel = NSTextField(labelWithString: "Tool Options — ready in Step 4")
     private let canvasView = CanvasView()
+    private let layersPanel = LayersPanel()
     private let statusLeftLabel = NSTextField(labelWithString: "")
     private let statusCursorLabel = NSTextField(labelWithString: "")
     private let statusZoomLabel = NSTextField(labelWithString: "100%")
@@ -81,10 +82,17 @@ final class MainWindowController: NSWindowController {
         rightSidebar.wantsLayer = true
         rightSidebar.layer?.backgroundColor = NSColor.separatorColor.cgColor
 
-        let layersBox = makeInspectorSection(title: "Layers", placeholder: "Layer controls in Step 3")
+        layersPanel.translatesAutoresizingMaskIntoConstraints = false
+        layersPanel.onLayersChanged = { [weak self] in
+            guard let self else { return }
+            self.canvasView.rebuildComposite()
+            self.rebuildTabs()
+            self.updateStatusBar()
+        }
+
         let historyBox = makeInspectorSection(title: "History", placeholder: "History list in Step 6")
         let colorsBox = makeInspectorSection(title: "Colors", placeholder: "Color picker in Step 4")
-        rightSidebar.addArrangedSubview(layersBox)
+        rightSidebar.addArrangedSubview(layersPanel)
         rightSidebar.addArrangedSubview(historyBox)
         rightSidebar.addArrangedSubview(colorsBox)
 
@@ -315,6 +323,15 @@ final class MainWindowController: NSWindowController {
         canvasView.setZoom(newZoom, anchoredAt: center)
     }
 
+    // MARK: - Layer Menu Actions
+
+    @objc func addLayerAction(_ sender: Any?) { layersPanel.addLayerAction(sender) }
+    @objc func deleteLayerAction(_ sender: Any?) { layersPanel.deleteLayerAction(sender) }
+    @objc func duplicateLayerAction(_ sender: Any?) { layersPanel.duplicateLayerAction(sender) }
+    @objc func moveLayerUpAction(_ sender: Any?) { layersPanel.moveUpAction(sender) }
+    @objc func moveLayerDownAction(_ sender: Any?) { layersPanel.moveDownAction(sender) }
+    @objc func mergeLayerDownAction(_ sender: Any?) { layersPanel.mergeDownAction(sender) }
+
     // MARK: - Document Tabs & State
 
     func addDocument(_ doc: DabDocument) {
@@ -325,12 +342,14 @@ final class MainWindowController: NSWindowController {
     func selectDocument(at index: Int) {
         guard documents.indices.contains(index) else {
             canvasView.document = nil
+            layersPanel.document = nil
             rebuildTabs()
             updateStatusBar()
             return
         }
         activeIndex = index
         canvasView.document = documents[index]
+        layersPanel.document = documents[index]
         window?.title = "Dab — \(documents[index].title)"
         rebuildTabs()
         updateStatusBar()
@@ -342,6 +361,7 @@ final class MainWindowController: NSWindowController {
         if documents.isEmpty {
             activeIndex = 0
             canvasView.document = nil
+            layersPanel.document = nil
             window?.title = "Dab"
             rebuildTabs()
             updateStatusBar()
