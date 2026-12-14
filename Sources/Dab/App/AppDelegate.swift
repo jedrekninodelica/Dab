@@ -109,6 +109,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         adjMenuItem.submenu = adjMenu
         mainMenu.addItem(adjMenuItem)
 
+        // Effects Menu
+        let fxMenuItem = NSMenuItem()
+        let fxMenu = NSMenu(title: "Effects")
+        fxMenu.addItem(withTitle: "Gaussian Blur…", action: #selector(gaussianBlur(_:)), keyEquivalent: "")
+        fxMenu.addItem(withTitle: "Sharpen…", action: #selector(sharpen(_:)), keyEquivalent: "")
+        fxMenu.addItem(withTitle: "Add Noise…", action: #selector(addNoise(_:)), keyEquivalent: "")
+        fxMenu.addItem(withTitle: "Pixelate…", action: #selector(pixelate(_:)), keyEquivalent: "")
+        fxMenu.addItem(withTitle: "Vignette…", action: #selector(vignette(_:)), keyEquivalent: "")
+        fxMenuItem.submenu = fxMenu
+        mainMenu.addItem(fxMenuItem)
+
         // View Menu
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
@@ -250,5 +261,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func sepia(_ sender: Any?) {
         mainWindowController?.sepiaAction(sender)
+    }
+
+    @objc private func gaussianBlur(_ sender: Any?) {
+        mainWindowController?.gaussianBlurAction(sender)
+    }
+
+    @objc private func sharpen(_ sender: Any?) {
+        mainWindowController?.sharpenAction(sender)
+    }
+
+    @objc private func addNoise(_ sender: Any?) {
+        mainWindowController?.noiseAction(sender)
+    }
+
+    @objc private func pixelate(_ sender: Any?) {
+        mainWindowController?.pixelateAction(sender)
+    }
+
+    @objc private func vignette(_ sender: Any?) {
+        mainWindowController?.vignetteAction(sender)
     }
 }

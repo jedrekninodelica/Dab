@@ -471,6 +471,86 @@ final class MainWindowController: NSWindowController {
         runInstantFilter(label: "Sepia") { Adjustments.applySepia(to: $0) }
     }
 
+    // MARK: - Effects (Step 8)
+
+    private func runAsyncEffect(
+        title: String,
+        params: [SliderParam],
+        transform: @escaping ([Double], CGImage) -> CGImage?
+    ) {
+        guard let doc = activeDocument, let layer = doc.activeLayer else { return }
+        Effects.runAsyncDialog(
+            title: title,
+            params: params,
+            document: doc,
+            layer: layer,
+            canvasView: canvasView,
+            transform: transform
+        ) { [weak self] in
+            guard let self else { return }
+            self.layersPanel.reload()
+            self.historyPanel.reload()
+            self.rebuildTabs()
+        }
+    }
+
+    @objc func gaussianBlurAction(_ sender: Any?) {
+        runAsyncEffect(
+            title: "Gaussian Blur",
+            params: [
+                SliderParam(name: "Radius:", min: 0, max: 60, initial: 6) { String(format: "%.1f px", $0) }
+            ]
+        ) { vals, img in
+            Effects.applyGaussianBlur(to: img, radius: CGFloat(vals[0]))
+        }
+    }
+
+    @objc func sharpenAction(_ sender: Any?) {
+        runAsyncEffect(
+            title: "Sharpen",
+            params: [
+                SliderParam(name: "Sharpness:", min: 0, max: 3.0, initial: 0.8) { String(format: "%.2f", $0) },
+                SliderParam(name: "Radius:", min: 0.5, max: 5.0, initial: 1.6) { String(format: "%.1f px", $0) }
+            ]
+        ) { vals, img in
+            Effects.applySharpen(to: img, sharpness: CGFloat(vals[0]), radius: CGFloat(vals[1]))
+        }
+    }
+
+    @objc func noiseAction(_ sender: Any?) {
+        runAsyncEffect(
+            title: "Add Noise",
+            params: [
+                SliderParam(name: "Intensity:", min: 0, max: 1.0, initial: 0.25) { String(format: "%.0f%%", $0 * 100) }
+            ]
+        ) { vals, img in
+            Effects.applyNoise(to: img, intensity: CGFloat(vals[0]))
+        }
+    }
+
+    @objc func pixelateAction(_ sender: Any?) {
+        runAsyncEffect(
+            title: "Pixelate",
+            params: [
+                SliderParam(name: "Cell Size:", min: 1, max: 80, initial: 12) { String(format: "%.0f px", $0) }
+            ]
+        ) { vals, img in
+            Effects.applyPixelate(to: img, scale: CGFloat(vals[0]))
+        }
+    }
+
+    @objc func vignetteAction(_ sender: Any?) {
+        runAsyncEffect(
+            title: "Vignette",
+            params: [
+                SliderParam(name: "Intensity:", min: 0, max: 3.0, initial: 1.2) { String(format: "%.2f", $0) },
+                SliderParam(name: "Radius:", min: 0.5, max: 5.0, initial: 1.5) { String(format: "%.1f", $0) }
+            ]
+        ) { vals, img in
+            Effects.applyVignette(to: img, intensity: CGFloat(vals[0]), radius: CGFloat(vals[1]))
+        }
+    }
+
     // MARK: - Selection Actions
 
     @objc func selectAllAction(_ sender: Any?) {
