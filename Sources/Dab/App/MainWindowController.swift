@@ -354,6 +354,123 @@ final class MainWindowController: NSWindowController {
     @objc func undoAction(_ sender: Any?) { historyPanel.undoClicked(sender) }
     @objc func redoAction(_ sender: Any?) { historyPanel.redoClicked(sender) }
 
+    // MARK: - Adjustments (Step 7)
+
+    func runInstantFilter(label: String, transform: (CGImage) -> CGImage?) {
+        guard let doc = activeDocument, let layer = doc.activeLayer, let original = layer.makeImage() else { return }
+        guard let filtered = transform(original) else { return }
+        Adjustments.writeFiltered(filtered, onto: layer, original: original, selection: doc.selection)
+        layer.markPixelsModified()
+        doc.recordHistory(label)
+        canvasView.rebuildComposite()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+    }
+
+    func runLiveFilterDialog(
+        title: String,
+        params: [SliderParam],
+        transform: @escaping (CGImage, [Double]) -> CGImage?
+    ) {
+        guard let doc = activeDocument, let layer = doc.activeLayer, let original = layer.makeImage() else { return }
+        let selection = doc.selection
+
+        let dialog = LiveFilterDialog(title: title, params: params) { [weak self] values in
+            guard let self, let filtered = transform(original, values) else { return }
+            Adjustments.writeFiltered(filtered, onto: layer, original: original, selection: selection)
+            self.canvasView.rebuildComposite()
+        }
+
+        if dialog.runModal() {
+            layer.markPixelsModified()
+            doc.recordHistory(title)
+            layersPanel.reload()
+            historyPanel.reload()
+            rebuildTabs()
+        } else {
+            layer.draw(image: original)
+            canvasView.rebuildComposite()
+        }
+    }
+
+    @objc func brightnessContrastAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Brightness / Contrast",
+            params: [
+                SliderParam(name: "Brightness:", min: -0.5, max: 0.5, initial: 0.0) { String(format: "%+.0f%%", $0 * 200) },
+                SliderParam(name: "Contrast:", min: 0.25, max: 2.5, initial: 1.0) { String(format: "%.0f%%", $0 * 100) }
+            ]
+        ) { img, vals in
+            Adjustments.applyBrightnessContrast(to: img, brightness: CGFloat(vals[0]), contrast: CGFloat(vals[1]))
+        }
+    }
+
+    @objc func hueSaturationAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Hue / Saturation",
+            params: [
+                SliderParam(name: "Hue:", min: -180, max: 180, initial: 0) { String(format: "%.0f°", $0) },
+                SliderParam(name: "Saturation:", min: 0.0, max: 2.0, initial: 1.0) { String(format: "%.0f%%", $0 * 100) },
+                SliderParam(name: "Lightness:", min: -0.5, max: 0.5, initial: 0.0) { String(format: "%+.0f%%", $0 * 200) }
+            ]
+        ) { img, vals in
+            Adjustments.applyHueSaturation(
+                to: img,
+                hueDegrees: CGFloat(vals[0]),
+                saturation: CGFloat(vals[1]),
+                lightness: CGFloat(vals[2])
+            )
+        }
+    }
+
+    @objc func levelsAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Levels",
+            params: [
+                SliderParam(name: "Shadows:", min: 0.0, max: 0.85, initial: 0.0) { String(format: "%.0f", $0 * 255) },
+                SliderParam(name: "Highlights:", min: 0.15, max: 1.0, initial: 1.0) { String(format: "%.0f", $0 * 255) },
+                SliderParam(name: "Gamma:", min: 0.2, max: 3.0, initial: 1.0) { String(format: "%.2f", $0) }
+            ]
+        ) { img, vals in
+            Adjustments.applyLevels(to: img, inputBlack: CGFloat(vals[0]), inputWhite: CGFloat(vals[1]), gamma: CGFloat(vals[2]))
+        }
+    }
+
+    @objc func curvesAction(_ sender: Any?) {
+        runLiveFilterDialog(
+            title: "Curves",
+            params: [
+                SliderParam(name: "Blacks:", min: 0.0, max: 1.0, initial: 0.0) { String(format: "%.2f", $0) },
+                SliderParam(name: "Shadows:", min: 0.0, max: 1.0, initial: 0.25) { String(format: "%.2f", $0) },
+                SliderParam(name: "Midtones:", min: 0.0, max: 1.0, initial: 0.50) { String(format: "%.2f", $0) },
+                SliderParam(name: "Lights:", min: 0.0, max: 1.0, initial: 0.75) { String(format: "%.2f", $0) },
+                SliderParam(name: "Whites:", min: 0.0, max: 1.0, initial: 1.0) { String(format: "%.2f", $0) }
+            ]
+        ) { img, vals in
+            Adjustments.applyCurves(
+                to: img,
+                p0: CGFloat(vals[0]),
+                p1: CGFloat(vals[1]),
+                p2: CGFloat(vals[2]),
+                p3: CGFloat(vals[3]),
+                p4: CGFloat(vals[4])
+            )
+        }
+    }
+
+    @objc func invertColorsAction(_ sender: Any?) {
+        runInstantFilter(label: "Invert Colors") { Adjustments.applyInvert(to: $0) }
+    }
+
+    @objc func blackAndWhiteAction(_ sender: Any?) {
+        runInstantFilter(label: "Black and White") { Adjustments.applyBlackAndWhite(to: $0) }
+    }
+
+    @objc func sepiaAction(_ sender: Any?) {
+        runInstantFilter(label: "Sepia") { Adjustments.applySepia(to: $0) }
+    }
+
     // MARK: - Selection Actions
 
     @objc func selectAllAction(_ sender: Any?) {

@@ -92,6 +92,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         layersMenuItem.submenu = layersMenu
         mainMenu.addItem(layersMenuItem)
 
+        // Adjustments Menu
+        let adjMenuItem = NSMenuItem()
+        let adjMenu = NSMenu(title: "Adjustments")
+        adjMenu.addItem(withTitle: "Brightness / Contrast…", action: #selector(brightnessContrast(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Hue / Saturation…", action: #selector(hueSaturation(_:)), keyEquivalent: "")
+        adjMenu.addItem(withTitle: "Levels…", action: #selector(levels(_:)), keyEquivalent: "l").keyEquivalentModifierMask = [.command, .shift]
+        adjMenu.addItem(withTitle: "Curves…", action: #selector(curves(_:)), keyEquivalent: "")
+        adjMenu.addItem(.separator())
+        let invertItem = adjMenu.addItem(withTitle: "Invert Colors", action: #selector(invertColors(_:)), keyEquivalent: "I")
+        invertItem.keyEquivalentModifierMask = [.command, .shift]
+        let bwItem = adjMenu.addItem(withTitle: "Black and White", action: #selector(blackAndWhite(_:)), keyEquivalent: "G")
+        bwItem.keyEquivalentModifierMask = [.command, .shift]
+        let sepiaItem = adjMenu.addItem(withTitle: "Sepia", action: #selector(sepia(_:)), keyEquivalent: "E")
+        sepiaItem.keyEquivalentModifierMask = [.command, .shift]
+        adjMenuItem.submenu = adjMenu
+        mainMenu.addItem(adjMenuItem)
+
         // View Menu
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
@@ -205,5 +222,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func redoEdit(_ sender: Any?) {
         mainWindowController?.redoAction(sender)
+    }
+
+    @objc private func brightnessContrast(_ sender: Any?) {
+        mainWindowController?.brightnessContrastAction(sender)
+    }
+
+    @objc private func hueSaturation(_ sender: Any?) {
+        mainWindowController?.hueSaturationAction(sender)
+    }
+
+    @objc private func levels(_ sender: Any?) {
+        mainWindowController?.levelsAction(sender)
+    }
+
+    @objc private func curves(_ sender: Any?) {
+        mainWindowController?.curvesAction(sender)
+    }
+
+    @objc private func invertColors(_ sender: Any?) {
+        mainWindowController?.invertColorsAction(sender)
+    }
+
+    @objc private func blackAndWhite(_ sender: Any?) {
+        mainWindowController?.blackAndWhiteAction(sender)
+    }
+
+    @objc private func sepia(_ sender: Any?) {
+        mainWindowController?.sepiaAction(sender)
     }
 }
