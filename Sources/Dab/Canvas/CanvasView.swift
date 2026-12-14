@@ -84,6 +84,7 @@ final class CanvasView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        clipsToBounds = true
         registerForDraggedTypes([.fileURL])
     }
 
@@ -868,8 +869,11 @@ final class CanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
+        let clippedDirty = dirtyRect.intersection(bounds)
+        guard !clippedDirty.isEmpty else { return }
+
         ctx.setFillColor(NSColor.underPageBackgroundColor.cgColor)
-        ctx.fill(dirtyRect)
+        ctx.fill(clippedDirty)
 
         guard let doc = document, let image = cachedComposite else { return }
 

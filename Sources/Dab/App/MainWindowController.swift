@@ -47,8 +47,8 @@ final class MainWindowController: NSWindowController {
     // MARK: - Layout
 
     private func buildLayout(in window: NSWindow) {
-        let root = NSView()
-        root.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView(frame: window.contentLayoutRect)
+        root.autoresizingMask = [.width, .height]
         window.contentView = root
 
         // 1. Top Tool Options Bar
@@ -73,6 +73,7 @@ final class MainWindowController: NSWindowController {
         // 4. Right Docked Inspector Sidebar (Layers / History / Colors)
         let rightSidebar = NSStackView()
         rightSidebar.orientation = .vertical
+        rightSidebar.alignment = .width
         rightSidebar.distribution = .fillEqually
         rightSidebar.spacing = 1
         rightSidebar.translatesAutoresizingMaskIntoConstraints = false
@@ -162,7 +163,8 @@ final class MainWindowController: NSWindowController {
         let sepLeft = makeVerticalSeparator()
         let sepRight = makeVerticalSeparator()
 
-        for v in [toolOptionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, canvasView, sepRight, rightSidebar, sepBottom, statusBar] {
+        // Add canvasView FIRST (lowest z-order) so chrome panels always sit cleanly above it
+        for v in [canvasView, toolOptionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, sepRight, rightSidebar, sepBottom, statusBar] {
             root.addSubview(v)
         }
 
@@ -202,7 +204,7 @@ final class MainWindowController: NSWindowController {
             rightSidebar.topAnchor.constraint(equalTo: sep2.bottomAnchor),
             rightSidebar.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
             rightSidebar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            rightSidebar.widthAnchor.constraint(equalToConstant: 220),
+            rightSidebar.widthAnchor.constraint(equalToConstant: 240),
 
             sepRight.topAnchor.constraint(equalTo: sep2.bottomAnchor),
             sepRight.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),

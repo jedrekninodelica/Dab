@@ -94,7 +94,9 @@ final class ToolsPanel: NSView {
 
     func syncSelection() {
         for (tool, btn) in buttons {
-            btn.state = (tool == toolState.activeTool) ? .on : .off
+            let isSelected = (tool == toolState.activeTool)
+            btn.state = isSelected ? .on : .off
+            btn.contentTintColor = isSelected ? .controlAccentColor : .labelColor
         }
     }
 }
