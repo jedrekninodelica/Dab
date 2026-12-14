@@ -5,12 +5,13 @@ final class DabDocument {
     let id: UUID = UUID()
     var title: String
     var fileURL: URL?
-    let width: Int
-    let height: Int
+    var width: Int
+    var height: Int
     var layers: [Layer]
     var activeLayerIndex: Int
     var selection: SelectionMask?
     var isDirty: Bool = false
+    let history = HistoryManager()
 
     static let defaultWidth = 1920
     static let defaultHeight = 1080
@@ -28,6 +29,12 @@ final class DabDocument {
         self.height = height
         self.layers = layers
         self.activeLayerIndex = max(0, layers.count - 1)
+        self.history.record(label: fileURL == nil ? "New Image" : "Open Image", document: self)
+    }
+
+    func recordHistory(_ label: String) {
+        isDirty = true
+        history.record(label: label, document: self)
     }
 
     static func makeBlank(
@@ -125,6 +132,7 @@ final class DabDocument {
             bottom.context.setBlendMode(top.blendMode.cgBlendMode)
             bottom.context.draw(topImg, in: CGRect(x: 0, y: 0, width: width, height: height))
             bottom.context.restoreGState()
+            bottom.markPixelsModified()
         }
         layers.remove(at: activeLayerIndex)
         activeLayerIndex -= 1

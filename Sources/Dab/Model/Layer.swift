@@ -33,6 +33,8 @@ final class Layer {
     var opacity: CGFloat
     var isVisible: Bool
     var blendMode: LayerBlendMode
+    /// Incremented whenever the layer's pixel buffer is mutated so History can deduplicate untouched layers.
+    var pixelRevision: UInt64 = 0
 
     /// Premultiplied RGBA8 bitmap backing this layer.
     let context: CGContext
@@ -79,11 +81,16 @@ final class Layer {
         }
     }
 
+    func markPixelsModified() {
+        pixelRevision &+= 1
+    }
+
     func fill(color: NSColor) {
         context.saveGState()
         context.setFillColor(color.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.restoreGState()
+        markPixelsModified()
     }
 
     func draw(image: CGImage) {
@@ -91,6 +98,7 @@ final class Layer {
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.restoreGState()
+        markPixelsModified()
     }
 
     func makeImage() -> CGImage? {

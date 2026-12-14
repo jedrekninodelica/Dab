@@ -348,7 +348,8 @@ final class CanvasView: NSView {
             if let doc = document, let sel = doc.selection, !sel.isEmpty, let layer = doc.activeLayer {
                 let dirty = sel.clearSelectedPixels(on: layer)
                 if !dirty.isEmpty {
-                    doc.isDirty = true
+                    layer.markPixelsModified()
+                    doc.recordHistory("Erase Selection")
                     recomposite(in: dirty)
                     onDocumentEdited?()
                 }
@@ -502,7 +503,8 @@ final class CanvasView: NSView {
                 selection: doc.selection
             )
             if !dirty.isEmpty {
-                doc.isDirty = true
+                layer.markPixelsModified()
+                doc.recordHistory("Paint Bucket")
                 recomposite(in: dirty)
                 onDocumentEdited?()
             }
@@ -676,6 +678,8 @@ final class CanvasView: NSView {
         switch state.activeTool {
         case .brush, .eraser, .pencil:
             lastImagePoint = nil
+            doc.activeLayer?.markPixelsModified()
+            doc.recordHistory(state.activeTool.rawValue)
             onDocumentEdited?()
 
         case .line, .rectangle, .ellipse:
@@ -695,7 +699,8 @@ final class CanvasView: NSView {
                     antialiasing: state.antialiasing,
                     selection: doc.selection
                 )
-                doc.isDirty = true
+                layer.markPixelsModified()
+                doc.recordHistory(state.activeTool.rawValue)
                 shapeStartPoint = nil
                 shapeCurrentPoint = nil
                 recomposite(in: dirty)
@@ -743,7 +748,8 @@ final class CanvasView: NSView {
                 let drawRect = CGRect(x: CGFloat(dx), y: CGFloat(-dy), width: CGFloat(doc.width), height: CGFloat(doc.height))
                 ctx.draw(floating, in: drawRect)
                 ctx.restoreGState()
-                doc.isDirty = true
+                layer.markPixelsModified()
+                doc.recordHistory("Move Pixels")
                 floatingPixelsImage = nil
             }
             if let sel = doc.selection {
@@ -810,7 +816,8 @@ final class CanvasView: NSView {
             selection: doc.selection
         )
         if !dirty.isEmpty {
-            doc.isDirty = true
+            layer.markPixelsModified()
+            doc.recordHistory("Text")
             recomposite(in: dirty)
             onDocumentEdited?()
         }

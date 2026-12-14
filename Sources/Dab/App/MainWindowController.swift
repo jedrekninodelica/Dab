@@ -12,6 +12,7 @@ final class MainWindowController: NSWindowController {
     private lazy var colorsPanel = ColorsPanel(toolState: toolState)
     private let canvasView = CanvasView()
     private let layersPanel = LayersPanel()
+    private let historyPanel = HistoryPanel()
     private let statusLeftLabel = NSTextField(labelWithString: "")
     private let statusCursorLabel = NSTextField(labelWithString: "")
     private let statusSelectionLabel = NSTextField(labelWithString: "")
@@ -82,14 +83,23 @@ final class MainWindowController: NSWindowController {
         layersPanel.onLayersChanged = { [weak self] in
             guard let self else { return }
             self.canvasView.rebuildComposite()
+            self.historyPanel.reload()
             self.rebuildTabs()
             self.updateStatusBar()
         }
 
-        let historyBox = makeInspectorSection(title: "History", placeholder: "History list in Step 6")
+        historyPanel.translatesAutoresizingMaskIntoConstraints = false
+        historyPanel.onHistoryRestored = { [weak self] in
+            guard let self else { return }
+            self.canvasView.rebuildComposite()
+            self.layersPanel.reload()
+            self.rebuildTabs()
+            self.updateStatusBar()
+        }
+
         colorsPanel.translatesAutoresizingMaskIntoConstraints = false
         rightSidebar.addArrangedSubview(layersPanel)
-        rightSidebar.addArrangedSubview(historyBox)
+        rightSidebar.addArrangedSubview(historyPanel)
         rightSidebar.addArrangedSubview(colorsPanel)
 
         // 5. Center Canvas
@@ -318,6 +328,7 @@ final class MainWindowController: NSWindowController {
         canvasView.onDocumentEdited = { [weak self] in
             guard let self else { return }
             self.layersPanel.reload()
+            self.historyPanel.reload()
             self.rebuildTabs()
         }
         canvasView.onColorPicked = { [weak self] in
@@ -337,6 +348,11 @@ final class MainWindowController: NSWindowController {
             }
         }
     }
+
+    // MARK: - History Actions
+
+    @objc func undoAction(_ sender: Any?) { historyPanel.undoClicked(sender) }
+    @objc func redoAction(_ sender: Any?) { historyPanel.redoClicked(sender) }
 
     // MARK: - Selection Actions
 
@@ -422,6 +438,7 @@ final class MainWindowController: NSWindowController {
         guard documents.indices.contains(index) else {
             canvasView.document = nil
             layersPanel.document = nil
+            historyPanel.document = nil
             rebuildTabs()
             updateStatusBar()
             return
@@ -429,6 +446,7 @@ final class MainWindowController: NSWindowController {
         activeIndex = index
         canvasView.document = documents[index]
         layersPanel.document = documents[index]
+        historyPanel.document = documents[index]
         window?.title = "Dab — \(documents[index].title)"
         rebuildTabs()
         updateStatusBar()
@@ -441,6 +459,7 @@ final class MainWindowController: NSWindowController {
             activeIndex = 0
             canvasView.document = nil
             layersPanel.document = nil
+            historyPanel.document = nil
             window?.title = "Dab"
             rebuildTabs()
             updateStatusBar()

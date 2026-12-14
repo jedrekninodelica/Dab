@@ -57,11 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenuItem.submenu = fileMenu
         mainMenu.addItem(fileMenuItem)
 
-        // Edit Menu (standard shortcuts wired for later steps)
+        // Edit Menu
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(withTitle: "Undo", action: #selector(undoEdit(_:)), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: #selector(redoEdit(_:)), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -197,5 +197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func featherSelection(_ sender: Any?) {
         mainWindowController?.featherSelectionAction(sender)
+    }
+
+    @objc private func undoEdit(_ sender: Any?) {
+        mainWindowController?.undoAction(sender)
+    }
+
+    @objc private func redoEdit(_ sender: Any?) {
+        mainWindowController?.redoAction(sender)
     }
 }

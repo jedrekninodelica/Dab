@@ -243,6 +243,7 @@ final class LayersPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         guard let destLayerIdx = layerIndex(forRow: targetRow) else { return false }
 
         doc.moveLayer(from: sourceLayerIdx, to: destLayerIdx)
+        doc.recordHistory("Reorder Layer")
         reload()
         onLayersChanged?()
         return true
@@ -313,7 +314,7 @@ final class LayersPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     @objc private func visibilityToggled(_ sender: NSButton) {
         guard let doc = document, doc.layers.indices.contains(sender.tag) else { return }
         doc.layers[sender.tag].isVisible = (sender.state == .on)
-        doc.isDirty = true
+        doc.recordHistory("Toggle Visibility")
         onLayersChanged?()
     }
 
@@ -322,7 +323,7 @@ final class LayersPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let trimmed = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             doc.layers[sender.tag].name = trimmed
-            doc.isDirty = true
+            doc.recordHistory("Rename Layer")
             onLayersChanged?()
         } else {
             sender.stringValue = doc.layers[sender.tag].name
@@ -334,7 +335,7 @@ final class LayersPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let idx = sender.indexOfSelectedItem
         guard LayerBlendMode.allCases.indices.contains(idx) else { return }
         layer.blendMode = LayerBlendMode.allCases[idx]
-        doc.isDirty = true
+        doc.recordHistory("Blend Mode: \(layer.blendMode.rawValue)")
         onLayersChanged?()
     }
 
@@ -344,42 +345,51 @@ final class LayersPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
         layer.opacity = CGFloat(pct) / 100.0
         opacityValueLabel.stringValue = "\(pct)%"
         doc.isDirty = true
+        if NSApp.currentEvent?.type == .leftMouseUp {
+            doc.recordHistory("Layer Opacity (\(pct)%)")
+        }
         onLayersChanged?()
     }
 
     @objc func addLayerAction(_ sender: Any?) {
         guard let doc = document else { return }
         doc.addLayer()
+        doc.recordHistory("Add Layer")
         reload()
         onLayersChanged?()
     }
 
     @objc func deleteLayerAction(_ sender: Any?) {
         guard let doc = document, doc.deleteActiveLayer() else { return }
+        doc.recordHistory("Delete Layer")
         reload()
         onLayersChanged?()
     }
 
     @objc func duplicateLayerAction(_ sender: Any?) {
         guard let doc = document, doc.duplicateActiveLayer() != nil else { return }
+        doc.recordHistory("Duplicate Layer")
         reload()
         onLayersChanged?()
     }
 
     @objc func moveUpAction(_ sender: Any?) {
         guard let doc = document, doc.moveActiveLayerUp() else { return }
+        doc.recordHistory("Move Layer Up")
         reload()
         onLayersChanged?()
     }
 
     @objc func moveDownAction(_ sender: Any?) {
         guard let doc = document, doc.moveActiveLayerDown() else { return }
+        doc.recordHistory("Move Layer Down")
         reload()
         onLayersChanged?()
     }
 
     @objc func mergeDownAction(_ sender: Any?) {
         guard let doc = document, doc.mergeActiveLayerDown() else { return }
+        doc.recordHistory("Merge Layer Down")
         reload()
         onLayersChanged?()
     }
