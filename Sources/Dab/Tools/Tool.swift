@@ -79,7 +79,7 @@ enum ShapeFillMode: String, CaseIterable {
 }
 
 final class ToolState {
-    var activeTool: ToolKind = .brush {
+    var activeTool: ToolKind = .rectSelect {
         didSet { onChange?() }
     }
 
