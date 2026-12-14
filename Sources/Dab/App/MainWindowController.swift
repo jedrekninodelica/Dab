@@ -551,6 +551,124 @@ final class MainWindowController: NSWindowController {
         }
     }
 
+    // MARK: - Image Menu Operations (Step 9)
+
+    private func refreshAfterGeometryChange() {
+        canvasView.rebuildComposite()
+        canvasView.zoomToFit()
+        layersPanel.reload()
+        historyPanel.reload()
+        rebuildTabs()
+        updateStatusBar()
+    }
+
+    @objc func resizeImageAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        let alert = NSAlert()
+        alert.messageText = "Resize Image"
+        alert.informativeText = "Scale all layers to the new dimensions."
+        alert.addButton(withTitle: "Resize")
+        alert.addButton(withTitle: "Cancel")
+
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 86))
+        let wLbl = NSTextField(labelWithString: "Width:")
+        wLbl.frame = NSRect(x: 0, y: 60, width: 70, height: 20)
+        let wField = NSTextField(string: "\(doc.width)")
+        wField.frame = NSRect(x: 74, y: 58, width: 110, height: 22)
+
+        let hLbl = NSTextField(labelWithString: "Height:")
+        hLbl.frame = NSRect(x: 0, y: 32, width: 70, height: 20)
+        let hField = NSTextField(string: "\(doc.height)")
+        hField.frame = NSRect(x: 74, y: 30, width: 110, height: 22)
+
+        let nearestCheck = NSButton(checkboxWithTitle: "Nearest Neighbor (pixel art)", target: nil, action: nil)
+        nearestCheck.frame = NSRect(x: 0, y: 2, width: 240, height: 20)
+
+        for v in [wLbl, wField, hLbl, hField, nearestCheck] { view.addSubview(v) }
+        alert.accessoryView = view
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let newW = Int(wField.stringValue) ?? doc.width
+        let newH = Int(hField.stringValue) ?? doc.height
+        ImageOps.resize(doc, newWidth: newW, newHeight: newH, nearestNeighbor: nearestCheck.state == .on)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func canvasSizeAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        let alert = NSAlert()
+        alert.messageText = "Canvas Size"
+        alert.informativeText = "Change canvas dimensions without scaling pixels."
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 88))
+        let wLbl = NSTextField(labelWithString: "Width:")
+        wLbl.frame = NSRect(x: 0, y: 62, width: 70, height: 20)
+        let wField = NSTextField(string: "\(doc.width)")
+        wField.frame = NSRect(x: 74, y: 60, width: 110, height: 22)
+
+        let hLbl = NSTextField(labelWithString: "Height:")
+        hLbl.frame = NSRect(x: 0, y: 34, width: 70, height: 20)
+        let hField = NSTextField(string: "\(doc.height)")
+        hField.frame = NSRect(x: 74, y: 32, width: 110, height: 22)
+
+        let aLbl = NSTextField(labelWithString: "Anchor:")
+        aLbl.frame = NSRect(x: 0, y: 4, width: 70, height: 20)
+        let anchorPopup = NSPopUpButton(frame: NSRect(x: 74, y: 2, width: 160, height: 24))
+        anchorPopup.addItems(withTitles: CanvasAnchor.allCases.map(\.rawValue))
+        anchorPopup.selectItem(at: CanvasAnchor.allCases.firstIndex(of: .center) ?? 4)
+
+        for v in [wLbl, wField, hLbl, hField, aLbl, anchorPopup] { view.addSubview(v) }
+        alert.accessoryView = view
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let newW = Int(wField.stringValue) ?? doc.width
+        let newH = Int(hField.stringValue) ?? doc.height
+        let anchor = CanvasAnchor.allCases[max(0, anchorPopup.indexOfSelectedItem)]
+        ImageOps.changeCanvasSize(doc, newWidth: newW, newHeight: newH, anchor: anchor)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func cropToSelectionAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        guard ImageOps.cropToSelection(doc) else {
+            presentErrorAlert(title: "No Selection", message: "Make a selection first to crop to it.")
+            return
+        }
+        refreshAfterGeometryChange()
+    }
+
+    @objc func flipHorizontalAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        ImageOps.flipHorizontal(doc)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func flipVerticalAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        ImageOps.flipVertical(doc)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func rotate90CWAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        ImageOps.rotate90CW(doc)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func rotate90CCWAction(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        ImageOps.rotate90CCW(doc)
+        refreshAfterGeometryChange()
+    }
+
+    @objc func rotate180Action(_ sender: Any?) {
+        guard let doc = activeDocument else { return }
+        ImageOps.rotate180(doc)
+        refreshAfterGeometryChange()
+    }
+
     // MARK: - Selection Actions
 
     @objc func selectAllAction(_ sender: Any?) {

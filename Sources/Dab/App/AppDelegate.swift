@@ -75,6 +75,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
+        // Image Menu
+        let imageMenuItem = NSMenuItem()
+        let imageMenu = NSMenu(title: "Image")
+        let cropItem = imageMenu.addItem(withTitle: "Crop to Selection", action: #selector(cropToSelection(_:)), keyEquivalent: "X")
+        cropItem.keyEquivalentModifierMask = [.command, .shift]
+        imageMenu.addItem(.separator())
+        imageMenu.addItem(withTitle: "Resize…", action: #selector(resizeImage(_:)), keyEquivalent: "r")
+        let canvasSizeItem = imageMenu.addItem(withTitle: "Canvas Size…", action: #selector(canvasSize(_:)), keyEquivalent: "R")
+        canvasSizeItem.keyEquivalentModifierMask = [.command, .shift]
+        imageMenu.addItem(.separator())
+        imageMenu.addItem(withTitle: "Flip Horizontal", action: #selector(flipHorizontal(_:)), keyEquivalent: "")
+        imageMenu.addItem(withTitle: "Flip Vertical", action: #selector(flipVertical(_:)), keyEquivalent: "")
+        imageMenu.addItem(.separator())
+        imageMenu.addItem(withTitle: "Rotate 90° Clockwise", action: #selector(rotate90CW(_:)), keyEquivalent: "")
+        imageMenu.addItem(withTitle: "Rotate 90° Counter-Clockwise", action: #selector(rotate90CCW(_:)), keyEquivalent: "")
+        imageMenu.addItem(withTitle: "Rotate 180°", action: #selector(rotate180(_:)), keyEquivalent: "")
+        imageMenuItem.submenu = imageMenu
+        mainMenu.addItem(imageMenuItem)
+
         // Layers Menu
         let layersMenuItem = NSMenuItem()
         let layersMenu = NSMenu(title: "Layers")
@@ -281,5 +300,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func vignette(_ sender: Any?) {
         mainWindowController?.vignetteAction(sender)
+    }
+
+    @objc private func resizeImage(_ sender: Any?) {
+        mainWindowController?.resizeImageAction(sender)
+    }
+
+    @objc private func canvasSize(_ sender: Any?) {
+        mainWindowController?.canvasSizeAction(sender)
+    }
+
+    @objc private func cropToSelection(_ sender: Any?) {
+        mainWindowController?.cropToSelectionAction(sender)
+    }
+
+    @objc private func flipHorizontal(_ sender: Any?) {
+        mainWindowController?.flipHorizontalAction(sender)
+    }
+
+    @objc private func flipVertical(_ sender: Any?) {
+        mainWindowController?.flipVerticalAction(sender)
+    }
+
+    @objc private func rotate90CW(_ sender: Any?) {
+        mainWindowController?.rotate90CWAction(sender)
+    }
+
+    @objc private func rotate90CCW(_ sender: Any?) {
+        mainWindowController?.rotate90CCWAction(sender)
+    }
+
+    @objc private func rotate180(_ sender: Any?) {
+        mainWindowController?.rotate180Action(sender)
     }
 }
