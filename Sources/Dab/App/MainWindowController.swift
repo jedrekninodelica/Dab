@@ -5,8 +5,11 @@ final class MainWindowController: NSWindowController {
     private(set) var documents: [DabDocument] = []
     private(set) var activeIndex: Int = 0
 
+    private let toolState = ToolState()
     private let tabStack = NSStackView()
-    private let toolOptionsLabel = NSTextField(labelWithString: "Tool Options — ready in Step 4")
+    private lazy var toolOptionsBar = ToolOptionsBar(toolState: toolState)
+    private lazy var toolsPanel = ToolsPanel(toolState: toolState)
+    private lazy var colorsPanel = ColorsPanel(toolState: toolState)
     private let canvasView = CanvasView()
     private let layersPanel = LayersPanel()
     private let statusLeftLabel = NSTextField(labelWithString: "")
@@ -47,15 +50,7 @@ final class MainWindowController: NSWindowController {
         window.contentView = root
 
         // 1. Top Tool Options Bar
-        let optionsBar = makeChromeBar(height: 34)
-        toolOptionsLabel.font = .systemFont(ofSize: 12)
-        toolOptionsLabel.textColor = .secondaryLabelColor
-        toolOptionsLabel.translatesAutoresizingMaskIntoConstraints = false
-        optionsBar.addSubview(toolOptionsLabel)
-        NSLayoutConstraint.activate([
-            toolOptionsLabel.leadingAnchor.constraint(equalTo: optionsBar.leadingAnchor, constant: 12),
-            toolOptionsLabel.centerYAnchor.constraint(equalTo: optionsBar.centerYAnchor)
-        ])
+        toolOptionsBar.translatesAutoresizingMaskIntoConstraints = false
 
         // 2. Document Tab Strip
         let tabBar = makeChromeBar(height: 28)
@@ -71,7 +66,7 @@ final class MainWindowController: NSWindowController {
         ])
 
         // 3. Left Docked Tools Sidebar
-        let toolsPanel = makeSidebarBox(title: "Tools", width: 64)
+        toolsPanel.translatesAutoresizingMaskIntoConstraints = false
 
         // 4. Right Docked Inspector Sidebar (Layers / History / Colors)
         let rightSidebar = NSStackView()
@@ -91,10 +86,10 @@ final class MainWindowController: NSWindowController {
         }
 
         let historyBox = makeInspectorSection(title: "History", placeholder: "History list in Step 6")
-        let colorsBox = makeInspectorSection(title: "Colors", placeholder: "Color picker in Step 4")
+        colorsPanel.translatesAutoresizingMaskIntoConstraints = false
         rightSidebar.addArrangedSubview(layersPanel)
         rightSidebar.addArrangedSubview(historyBox)
-        rightSidebar.addArrangedSubview(colorsBox)
+        rightSidebar.addArrangedSubview(colorsPanel)
 
         // 5. Center Canvas
         canvasView.translatesAutoresizingMaskIntoConstraints = false
@@ -149,16 +144,16 @@ final class MainWindowController: NSWindowController {
         let sepLeft = makeVerticalSeparator()
         let sepRight = makeVerticalSeparator()
 
-        for v in [optionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, canvasView, sepRight, rightSidebar, sepBottom, statusBar] {
+        for v in [toolOptionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, canvasView, sepRight, rightSidebar, sepBottom, statusBar] {
             root.addSubview(v)
         }
 
         NSLayoutConstraint.activate([
-            optionsBar.topAnchor.constraint(equalTo: root.topAnchor),
-            optionsBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            optionsBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            toolOptionsBar.topAnchor.constraint(equalTo: root.topAnchor),
+            toolOptionsBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            toolOptionsBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            sep1.topAnchor.constraint(equalTo: optionsBar.bottomAnchor),
+            sep1.topAnchor.constraint(equalTo: toolOptionsBar.bottomAnchor),
             sep1.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sep1.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
@@ -287,6 +282,17 @@ final class MainWindowController: NSWindowController {
     }
 
     private func wireCanvasCallbacks() {
+        canvasView.toolState = toolState
+
+        toolState.onChange = { [weak self] in
+            guard let self else { return }
+            self.toolsPanel.syncSelection()
+            self.toolOptionsBar.rebuildForActiveTool()
+        }
+        toolState.onColorChange = { [weak self] in
+            self?.colorsPanel.syncFromState()
+        }
+
         canvasView.onZoomChanged = { [weak self] zoom in
             guard let self else { return }
             let pct = Int(round(zoom * 100))
@@ -300,6 +306,19 @@ final class MainWindowController: NSWindowController {
             } else {
                 self.statusCursorLabel.stringValue = ""
             }
+        }
+        canvasView.onDocumentEdited = { [weak self] in
+            guard let self else { return }
+            self.layersPanel.reload()
+            self.rebuildTabs()
+        }
+        canvasView.onColorPicked = { [weak self] in
+            self?.colorsPanel.syncFromState()
+        }
+        canvasView.onToolShortcut = { [weak self] _ in
+            guard let self else { return }
+            self.toolsPanel.syncSelection()
+            self.toolOptionsBar.rebuildForActiveTool()
         }
     }
 

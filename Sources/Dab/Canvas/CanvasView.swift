@@ -2,7 +2,8 @@ import AppKit
 import CoreGraphics
 
 /// Interactive AppKit canvas with zoom, pan, trackpad pinch-to-zoom,
-/// transparency checkerboard, high-zoom pixel grid, and dirty-rect rendering.
+/// transparency checkerboard, high-zoom pixel grid, dirty-rect compositing,
+/// and interactive drawing/shape/text tools.
 final class CanvasView: NSView {
     var document: DabDocument? {
         didSet {
@@ -11,13 +12,16 @@ final class CanvasView: NSView {
         }
     }
 
+    var toolState: ToolState?
+
     var onZoomChanged: ((CGFloat) -> Void)?
     var onCursorMoved: ((NSPoint?) -> Void)?
+    var onDocumentEdited: (() -> Void)?
+    var onColorPicked: (() -> Void)?
+    var onToolShortcut: ((ToolKind) -> Void)?
 
     private(set) var zoom: CGFloat = 1.0 {
-        didSet {
-            onZoomChanged?(zoom)
-        }
+        didSet { onZoomChanged?(zoom) }
     }
 
     /// Document origin in view coordinates (bottom-left of image in NSView space).
@@ -26,17 +30,26 @@ final class CanvasView: NSView {
         didSet { needsDisplay = true }
     }
 
+    /// Persistent compositing buffer so strokes only re-composite their dirty rect.
+    private var compositeContext: CGContext?
     private var cachedComposite: CGImage?
+
     private var isSpacePressed = false
     private var isPanning = false
     private var lastPanLocation: NSPoint = .zero
     private var trackingArea: NSTrackingArea?
 
+    // Active stroke / shape state
+    private var isDrawing = false
+    private var useSecondaryColor = false
+    private var lastImagePoint: CGPoint?
+    private var shapeStartPoint: CGPoint?
+    private var shapeCurrentPoint: CGPoint?
+
     private static let minZoom: CGFloat = 0.05
     private static let maxZoom: CGFloat = 32.0
     private static let pixelGridThreshold: CGFloat = 8.0
 
-    /// Cached 16x16 checkerboard pattern color so we never recreate it per frame.
     private static let checkerboardColor: NSColor = {
         let tileSize: CGFloat = 16
         let half = tileSize / 2
@@ -63,7 +76,7 @@ final class CanvasView: NSView {
         fatalError("init(coder:) not used")
     }
 
-    // MARK: - Tracking Area (live cursor coordinates)
+    // MARK: - Tracking & Resize
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -84,7 +97,6 @@ final class CanvasView: NSView {
         let oldSize = frame.size
         super.setFrameSize(newSize)
         if oldSize.width > 0, oldSize.height > 0 {
-            // Keep document centered relative to viewport resize
             panOffset.x += (newSize.width - oldSize.width) * 0.5
             panOffset.y += (newSize.height - oldSize.height) * 0.5
         } else {
@@ -92,14 +104,70 @@ final class CanvasView: NSView {
         }
     }
 
-    // MARK: - Composite & Dirty-Rect Invalidation
+    // MARK: - Compositing (Full & Dirty-Rect)
+
+    private func ensureCompositeContext(for doc: DabDocument) -> CGContext? {
+        if let ctx = compositeContext, ctx.width == doc.width, ctx.height == doc.height {
+            return ctx
+        }
+        let ctx = CGContext(
+            data: nil,
+            width: doc.width,
+            height: doc.height,
+            bitsPerComponent: 8,
+            bytesPerRow: doc.width * 4,
+            space: Layer.colorSpace,
+            bitmapInfo: Layer.bitmapInfo
+        )
+        compositeContext = ctx
+        return ctx
+    }
 
     func rebuildComposite() {
-        cachedComposite = document?.compositeImage()
+        guard let doc = document else {
+            compositeContext = nil
+            cachedComposite = nil
+            needsDisplay = true
+            return
+        }
+        recomposite(in: CGRect(x: 0, y: 0, width: doc.width, height: doc.height))
         needsDisplay = true
     }
 
-    /// Invalidates only the view region corresponding to an image-space rect (top-left origin).
+    /// Re-composites ONLY `imageRect` (top-left image coordinates) into `compositeContext`
+    /// and invalidates only that slice of the NSView.
+    func recomposite(in imageRect: CGRect) {
+        guard let doc = document, let ctx = ensureCompositeContext(for: doc) else { return }
+        let fullBounds = CGRect(x: 0, y: 0, width: doc.width, height: doc.height)
+        let clippedTopLeft = imageRect.integral.intersection(fullBounds)
+        guard !clippedTopLeft.isEmpty else { return }
+
+        // Convert top-left rect to CG bottom-left rect
+        let cgClip = CGRect(
+            x: clippedTopLeft.minX,
+            y: CGFloat(doc.height) - clippedTopLeft.maxY,
+            width: clippedTopLeft.width,
+            height: clippedTopLeft.height
+        )
+
+        ctx.saveGState()
+        ctx.clip(to: cgClip)
+        ctx.clear(cgClip)
+
+        for layer in doc.layers where layer.isVisible && layer.opacity > 0 {
+            guard let img = layer.makeImage() else { continue }
+            ctx.saveGState()
+            ctx.setAlpha(layer.opacity)
+            ctx.setBlendMode(layer.blendMode.cgBlendMode)
+            ctx.draw(img, in: fullBounds)
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+
+        cachedComposite = ctx.makeImage()
+        setNeedsDisplayInImageRect(clippedTopLeft)
+    }
+
     func setNeedsDisplayInImageRect(_ imageRect: CGRect) {
         let viewRect = convertImageRectToView(imageRect).insetBy(dx: -2, dy: -2)
         setNeedsDisplay(viewRect)
@@ -114,7 +182,6 @@ final class CanvasView: NSView {
         return CGRect(x: floor(panOffset.x), y: floor(panOffset.y), width: w, height: h)
     }
 
-    /// Converts a point in NSView coordinates to top-left-origin image pixel coordinates.
     func convertViewToImage(_ viewPoint: NSPoint) -> NSPoint? {
         guard let doc = document else { return nil }
         let rect = documentViewRect
@@ -125,7 +192,14 @@ final class CanvasView: NSView {
         return NSPoint(x: ix, y: iy)
     }
 
-    /// Converts a top-left-origin image rect into NSView coordinates.
+    func convertImagePointToView(_ imagePoint: CGPoint) -> NSPoint {
+        guard let doc = document else { return .zero }
+        let rect = documentViewRect
+        let vx = rect.minX + imagePoint.x * zoom
+        let vy = rect.minY + (CGFloat(doc.height) - imagePoint.y) * zoom
+        return NSPoint(x: vx, y: vy)
+    }
+
     func convertImageRectToView(_ imageRect: CGRect) -> CGRect {
         guard let doc = document else { return .zero }
         let rect = documentViewRect
@@ -180,22 +254,18 @@ final class CanvasView: NSView {
         guard let doc = document else { return }
         let w = CGFloat(doc.width) * zoom
         let h = CGFloat(doc.height) * zoom
-        panOffset = CGPoint(
-            x: (bounds.width - w) * 0.5,
-            y: (bounds.height - h) * 0.5
-        )
+        panOffset = CGPoint(x: (bounds.width - w) * 0.5, y: (bounds.height - h) * 0.5)
     }
 
     private func clampZoom(_ value: CGFloat) -> CGFloat {
         min(Self.maxZoom, max(Self.minZoom, value))
     }
 
-    // MARK: - Input Events (Pinch, Scroll, Space-Drag Pan, Cursor)
+    // MARK: - Input Events
 
     override func magnify(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
-        let factor = 1.0 + event.magnification
-        setZoom(zoom * factor, anchoredAt: loc)
+        setZoom(zoom * (1.0 + event.magnification), anchoredAt: loc)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -204,7 +274,6 @@ final class CanvasView: NSView {
             let factor = 1.0 + (event.scrollingDeltaY * 0.01)
             setZoom(zoom * max(0.5, min(2.0, factor)), anchoredAt: loc)
         } else {
-            // Smooth two-finger trackpad pan
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
             panOffset.x += event.scrollingDeltaX * multiplier
             panOffset.y -= event.scrollingDeltaY * multiplier
@@ -220,6 +289,32 @@ final class CanvasView: NSView {
             }
             return
         }
+
+        // Ignore single-key shortcuts when Command/Control is held
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           let chars = event.charactersIgnoringModifiers?.lowercased(),
+           let state = toolState {
+            if chars == "x" {
+                state.swapColors()
+                onColorPicked?()
+                return
+            } else if chars == "d" {
+                state.resetColors()
+                onColorPicked?()
+                return
+            } else if chars == "[" {
+                state.brushSize = max(1, state.brushSize - max(1, round(state.brushSize * 0.2)))
+                return
+            } else if chars == "]" {
+                state.brushSize = min(200, state.brushSize + max(1, round(state.brushSize * 0.2)))
+                return
+            } else if let matched = ToolKind.allCases.first(where: { $0.shortcutKey == chars }) {
+                state.activeTool = matched
+                onToolShortcut?(matched)
+                return
+            }
+        }
+
         super.keyDown(with: event)
     }
 
@@ -234,40 +329,30 @@ final class CanvasView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        if isSpacePressed {
-            isPanning = true
-            lastPanLocation = convert(event.locationInWindow, from: nil)
-            NSCursor.closedHand.set()
-            return
-        }
-        super.mouseDown(with: event)
+        handlePointerDown(event, isSecondary: false)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        handlePointerDown(event, isSecondary: true)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        if isPanning {
-            panOffset.x += loc.x - lastPanLocation.x
-            panOffset.y += loc.y - lastPanLocation.y
-            lastPanLocation = loc
-            needsDisplay = true
-            return
-        }
-        updateCursorReadout(at: loc)
-        super.mouseDragged(with: event)
+        handlePointerDragged(event)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        handlePointerDragged(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isPanning {
-            isPanning = false
-            (isSpacePressed ? NSCursor.openHand : NSCursor.arrow).set()
-            return
-        }
-        super.mouseUp(with: event)
+        handlePointerUp(event)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        handlePointerUp(event)
     }
 
     override func otherMouseDown(with event: NSEvent) {
-        // Middle mouse button pan
         if event.buttonNumber == 2 {
             isPanning = true
             lastPanLocation = convert(event.locationInWindow, from: nil)
@@ -299,12 +384,252 @@ final class CanvasView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        updateCursorReadout(at: loc)
+        updateCursorReadout(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
         onCursorMoved?(nil)
+    }
+
+    // MARK: - Tool Pointer Handling
+
+    private func handlePointerDown(_ event: NSEvent, isSecondary: Bool) {
+        window?.makeFirstResponder(self)
+        let loc = convert(event.locationInWindow, from: nil)
+
+        if isSpacePressed || toolState?.activeTool == .pan {
+            isPanning = true
+            lastPanLocation = loc
+            NSCursor.closedHand.set()
+            return
+        }
+
+        guard let doc = document, let state = toolState, let imgPt = convertViewToImage(loc) else {
+            return
+        }
+
+        useSecondaryColor = isSecondary
+        let activeColor = isSecondary ? state.secondaryColor : state.primaryColor
+
+        switch state.activeTool {
+        case .zoom:
+            let zoomOut = isSecondary || event.modifierFlags.contains(.option)
+            setZoom(zoomOut ? zoom / 1.5 : zoom * 1.5, anchoredAt: loc)
+
+        case .colorPicker:
+            if let ctx = compositeContext, let picked = DrawingEngine.sampleColor(from: ctx, at: imgPt) {
+                if isSecondary {
+                    state.secondaryColor = picked
+                } else {
+                    state.primaryColor = picked
+                }
+                onColorPicked?()
+            }
+
+        case .bucketFill:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            let dirty = DrawingEngine.floodFill(on: layer, at: imgPt, color: activeColor, tolerance: state.tolerance)
+            if !dirty.isEmpty {
+                doc.isDirty = true
+                recomposite(in: dirty)
+                onDocumentEdited?()
+            }
+
+        case .brush, .eraser, .pencil:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            isDrawing = true
+            lastImagePoint = imgPt
+            let pressure: CGFloat = event.pressure > 0 ? CGFloat(event.pressure) : 1.0
+            let dirty: CGRect
+            if state.activeTool == .pencil {
+                dirty = DrawingEngine.drawPencilSegment(on: layer, from: imgPt, to: imgPt, color: activeColor, size: state.brushSize)
+            } else {
+                dirty = DrawingEngine.drawBrushSegment(
+                    on: layer,
+                    from: imgPt,
+                    to: imgPt,
+                    color: activeColor,
+                    size: state.brushSize,
+                    hardness: state.hardness,
+                    antialiasing: state.antialiasing,
+                    blendMode: state.blendMode,
+                    isEraser: state.activeTool == .eraser,
+                    pressure: pressure
+                )
+            }
+            doc.isDirty = true
+            recomposite(in: dirty)
+
+        case .line, .rectangle, .ellipse:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            isDrawing = true
+            shapeStartPoint = imgPt
+            shapeCurrentPoint = imgPt
+            needsDisplay = true
+
+        case .text:
+            guard let layer = doc.activeLayer, layer.isVisible else { return }
+            promptAndDrawText(on: layer, doc: doc, at: imgPt, color: activeColor, state: state)
+
+        default:
+            break
+        }
+    }
+
+    private func handlePointerDragged(_ event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        updateCursorReadout(at: loc)
+
+        if isPanning {
+            panOffset.x += loc.x - lastPanLocation.x
+            panOffset.y += loc.y - lastPanLocation.y
+            lastPanLocation = loc
+            needsDisplay = true
+            return
+        }
+
+        guard isDrawing, let doc = document, let state = toolState, let imgPt = convertViewToImage(loc) else {
+            return
+        }
+
+        let activeColor = useSecondaryColor ? state.secondaryColor : state.primaryColor
+
+        switch state.activeTool {
+        case .brush, .eraser, .pencil:
+            guard let layer = doc.activeLayer, let prev = lastImagePoint else { return }
+            let pressure: CGFloat = event.pressure > 0 ? CGFloat(event.pressure) : 1.0
+            let dirty: CGRect
+            if state.activeTool == .pencil {
+                dirty = DrawingEngine.drawPencilSegment(on: layer, from: prev, to: imgPt, color: activeColor, size: state.brushSize)
+            } else {
+                dirty = DrawingEngine.drawBrushSegment(
+                    on: layer,
+                    from: prev,
+                    to: imgPt,
+                    color: activeColor,
+                    size: state.brushSize,
+                    hardness: state.hardness,
+                    antialiasing: state.antialiasing,
+                    blendMode: state.blendMode,
+                    isEraser: state.activeTool == .eraser,
+                    pressure: pressure
+                )
+            }
+            lastImagePoint = imgPt
+            recomposite(in: dirty)
+
+        case .line, .rectangle, .ellipse:
+            if let start = shapeStartPoint {
+                shapeCurrentPoint = constrainShapePoint(
+                    start: start,
+                    current: imgPt,
+                    tool: state.activeTool,
+                    shiftHeld: event.modifierFlags.contains(.shift)
+                )
+                needsDisplay = true
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func handlePointerUp(_ event: NSEvent) {
+        if isPanning {
+            isPanning = false
+            (isSpacePressed ? NSCursor.openHand : NSCursor.arrow).set()
+            return
+        }
+
+        guard isDrawing, let doc = document, let state = toolState else { return }
+        isDrawing = false
+
+        switch state.activeTool {
+        case .brush, .eraser, .pencil:
+            lastImagePoint = nil
+            onDocumentEdited?()
+
+        case .line, .rectangle, .ellipse:
+            if let layer = doc.activeLayer, let start = shapeStartPoint, let end = shapeCurrentPoint {
+                let strokeColor = useSecondaryColor ? state.secondaryColor : state.primaryColor
+                let fillColor = useSecondaryColor ? state.primaryColor : state.secondaryColor
+                let effectiveFill = (state.fillMode == .fill) ? strokeColor : fillColor
+                let dirty = DrawingEngine.drawShape(
+                    on: layer,
+                    tool: state.activeTool,
+                    from: start,
+                    to: end,
+                    strokeColor: strokeColor,
+                    fillColor: effectiveFill,
+                    lineWidth: state.brushSize,
+                    fillMode: state.fillMode,
+                    antialiasing: state.antialiasing
+                )
+                doc.isDirty = true
+                shapeStartPoint = nil
+                shapeCurrentPoint = nil
+                recomposite(in: dirty)
+                needsDisplay = true
+                onDocumentEdited?()
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func constrainShapePoint(start: CGPoint, current: CGPoint, tool: ToolKind, shiftHeld: Bool) -> CGPoint {
+        guard shiftHeld else { return current }
+        let dx = current.x - start.x
+        let dy = current.y - start.y
+        if tool == .line {
+            let angle = atan2(dy, dx)
+            let snapped = round(angle / (.pi / 4)) * (.pi / 4)
+            let dist = hypot(dx, dy)
+            return CGPoint(x: start.x + cos(snapped) * dist, y: start.y + sin(snapped) * dist)
+        } else {
+            let side = max(abs(dx), abs(dy))
+            return CGPoint(
+                x: start.x + (dx >= 0 ? side : -side),
+                y: start.y + (dy >= 0 ? side : -side)
+            )
+        }
+    }
+
+    private func promptAndDrawText(
+        on layer: Layer,
+        doc: DabDocument,
+        at imgPt: CGPoint,
+        color: NSColor,
+        state: ToolState
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "Insert Text"
+        alert.informativeText = "Text will be drawn at (\(Int(imgPt.x)), \(Int(imgPt.y)))."
+        alert.addButton(withTitle: "Place")
+        alert.addButton(withTitle: "Cancel")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        input.placeholderString = "Type text…"
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = input.stringValue
+        let dirty = DrawingEngine.drawText(
+            on: layer,
+            text: text,
+            at: imgPt,
+            color: color,
+            fontSize: state.fontSize,
+            bold: state.isBold,
+            italic: state.isItalic
+        )
+        if !dirty.isEmpty {
+            doc.isDirty = true
+            recomposite(in: dirty)
+            onDocumentEdited?()
+        }
     }
 
     private func updateCursorReadout(at viewPoint: NSPoint) {
@@ -326,7 +651,6 @@ final class CanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        // 1. Workspace backdrop
         ctx.setFillColor(NSColor.underPageBackgroundColor.cgColor)
         ctx.fill(dirtyRect)
 
@@ -336,7 +660,7 @@ final class CanvasView: NSView {
         let visibleDocRect = destRect.intersection(dirtyRect)
         guard !visibleDocRect.isNull else { return }
 
-        // 2. Drop shadow around canvas
+        // Drop shadow
         ctx.saveGState()
         ctx.setShadow(
             offset: CGSize(width: 0, height: -2),
@@ -347,26 +671,64 @@ final class CanvasView: NSView {
         ctx.fill(destRect)
         ctx.restoreGState()
 
-        // 3. Transparency checkerboard (screen-space pattern, clipped to visible canvas area)
         ctx.saveGState()
         ctx.clip(to: visibleDocRect)
+
+        // Transparency checkerboard
         ctx.setFillColor(Self.checkerboardColor.cgColor)
         ctx.fill(visibleDocRect)
 
-        // 4. Composited image (nearest-neighbor when >= 100% for crisp pixels)
+        // Composited image
         ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
         ctx.draw(image, in: destRect)
 
-        // 5. Pixel grid at high zoom (only lines intersecting dirtyRect)
+        // Live shape preview overlay while dragging
+        if isDrawing, let start = shapeStartPoint, let end = shapeCurrentPoint, let state = toolState {
+            drawShapePreview(in: ctx, start: start, end: end, state: state)
+        }
+
+        // Pixel grid at high zoom
         if showPixelGrid && zoom >= Self.pixelGridThreshold {
             drawPixelGrid(in: ctx, doc: doc, destRect: destRect, visibleRect: visibleDocRect)
         }
         ctx.restoreGState()
 
-        // 6. Crisp 1px canvas border
+        // Crisp border
         ctx.setStrokeColor(NSColor.separatorColor.cgColor)
         ctx.setLineWidth(1)
         ctx.stroke(destRect.insetBy(dx: -0.5, dy: -0.5))
+    }
+
+    private func drawShapePreview(in ctx: CGContext, start: CGPoint, end: CGPoint, state: ToolState) {
+        let p0 = convertImagePointToView(start)
+        let p1 = convertImagePointToView(end)
+        let strokeColor = useSecondaryColor ? state.secondaryColor : state.primaryColor
+        let fillColor = useSecondaryColor ? state.primaryColor : state.secondaryColor
+        let effectiveFill = (state.fillMode == .fill) ? strokeColor : fillColor
+
+        ctx.saveGState()
+        ctx.setShouldAntialias(state.antialiasing)
+        ctx.setLineWidth(max(1, state.brushSize * zoom))
+        ctx.setLineCap(.round)
+        ctx.setStrokeColor(strokeColor.cgColor)
+        ctx.setFillColor(effectiveFill.cgColor)
+
+        let rect = CGRect(x: min(p0.x, p1.x), y: min(p0.y, p1.y), width: abs(p1.x - p0.x), height: abs(p1.y - p0.y))
+        switch state.activeTool {
+        case .line:
+            ctx.move(to: p0)
+            ctx.addLine(to: p1)
+            ctx.strokePath()
+        case .rectangle:
+            if state.fillMode == .fill || state.fillMode == .fillAndOutline { ctx.fill(rect) }
+            if state.fillMode == .outline || state.fillMode == .fillAndOutline { ctx.stroke(rect) }
+        case .ellipse:
+            if state.fillMode == .fill || state.fillMode == .fillAndOutline { ctx.fillEllipse(in: rect) }
+            if state.fillMode == .outline || state.fillMode == .fillAndOutline { ctx.strokeEllipse(in: rect) }
+        default:
+            break
+        }
+        ctx.restoreGState()
     }
 
     private func drawPixelGrid(
@@ -381,10 +743,8 @@ final class CanvasView: NSView {
         let endRow = min(doc.height - 1, Int(ceil((visibleRect.maxY - destRect.minY) / zoom)))
 
         let scale = window?.backingScaleFactor ?? 2.0
-        let pixelWidth = 1.0 / scale
-
         ctx.setStrokeColor(NSColor.gray.withAlphaComponent(0.35).cgColor)
-        ctx.setLineWidth(pixelWidth)
+        ctx.setLineWidth(1.0 / scale)
 
         if startCol <= endCol {
             for col in startCol...endCol {
