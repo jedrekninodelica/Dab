@@ -1,0 +1,140 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var mainWindowController: MainWindowController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMenus()
+
+        let controller = MainWindowController()
+        mainWindowController = controller
+
+        // Start with a blank 1920x1080 document so the user can draw immediately
+        controller.addDocument(DabDocument.makeBlank(title: "Untitled 1"))
+        controller.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            mainWindowController?.openURL(url)
+        }
+    }
+
+    // MARK: - Native Menu Bar
+
+    private func setupMenus() {
+        let mainMenu = NSMenu()
+
+        // App Menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Dab")
+        appMenu.addItem(withTitle: "About Dab", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Dab", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Dab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // File Menu
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "New…", action: #selector(newDocument(_:)), keyEquivalent: "n")
+        fileMenu.addItem(withTitle: "Open…", action: #selector(openDocument(_:)), keyEquivalent: "o")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "w")
+        fileMenu.addItem(withTitle: "Save", action: #selector(saveDocument(_:)), keyEquivalent: "s")
+        let saveAs = fileMenu.addItem(withTitle: "Save As…", action: #selector(saveDocumentAs(_:)), keyEquivalent: "S")
+        saveAs.keyEquivalentModifierMask = [.command, .shift]
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // Edit Menu (standard shortcuts wired for later steps)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // View Menu
+        let viewMenuItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "=")
+        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
+        viewMenu.addItem(withTitle: "Actual Size", action: #selector(zoomToActualSize(_:)), keyEquivalent: "1")
+        viewMenu.addItem(withTitle: "Zoom to Fit", action: #selector(zoomToFit(_:)), keyEquivalent: "0")
+        viewMenu.addItem(.separator())
+        let gridItem = viewMenu.addItem(withTitle: "Show Pixel Grid", action: #selector(togglePixelGrid(_:)), keyEquivalent: "'")
+        gridItem.state = .on
+        viewMenuItem.submenu = viewMenu
+        mainMenu.addItem(viewMenuItem)
+
+        // Window Menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
+    }
+
+    // MARK: - Menu Actions
+
+    @objc private func newDocument(_ sender: Any?) {
+        mainWindowController?.showNewDocumentDialog()
+    }
+
+    @objc private func openDocument(_ sender: Any?) {
+        mainWindowController?.openDocumentPanel()
+    }
+
+    @objc private func saveDocument(_ sender: Any?) {
+        mainWindowController?.saveActiveDocument()
+    }
+
+    @objc private func saveDocumentAs(_ sender: Any?) {
+        mainWindowController?.saveActiveDocumentAs()
+    }
+
+    @objc private func closeTab(_ sender: Any?) {
+        mainWindowController?.closeActiveTab()
+    }
+
+    @objc private func zoomIn(_ sender: Any?) {
+        mainWindowController?.zoomInAction(sender)
+    }
+
+    @objc private func zoomOut(_ sender: Any?) {
+        mainWindowController?.zoomOutAction(sender)
+    }
+
+    @objc private func zoomToActualSize(_ sender: Any?) {
+        mainWindowController?.zoomToActualSizeAction(sender)
+    }
+
+    @objc private func zoomToFit(_ sender: Any?) {
+        mainWindowController?.zoomToFitAction(sender)
+    }
+
+    @objc private func togglePixelGrid(_ sender: Any?) {
+        mainWindowController?.togglePixelGridAction(sender)
+    }
+}

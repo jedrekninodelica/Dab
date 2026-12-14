@@ -1,0 +1,536 @@
+import AppKit
+import UniformTypeIdentifiers
+
+final class MainWindowController: NSWindowController {
+    private(set) var documents: [DabDocument] = []
+    private(set) var activeIndex: Int = 0
+
+    private let tabStack = NSStackView()
+    private let toolOptionsLabel = NSTextField(labelWithString: "Tool Options — ready in Step 4")
+    private let canvasView = CanvasView()
+    private let statusLeftLabel = NSTextField(labelWithString: "")
+    private let statusCursorLabel = NSTextField(labelWithString: "")
+    private let statusZoomLabel = NSTextField(labelWithString: "100%")
+    private var zoomSlider: NSSlider!
+
+    var activeDocument: DabDocument? {
+        guard documents.indices.contains(activeIndex) else { return nil }
+        return documents[activeIndex]
+    }
+
+    init() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Dab"
+        window.minSize = NSSize(width: 800, height: 540)
+        window.center()
+
+        super.init(window: window)
+        buildLayout(in: window)
+        wireCanvasCallbacks()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    // MARK: - Layout
+
+    private func buildLayout(in window: NSWindow) {
+        let root = NSView()
+        root.translatesAutoresizingMaskIntoConstraints = false
+        window.contentView = root
+
+        // 1. Top Tool Options Bar
+        let optionsBar = makeChromeBar(height: 34)
+        toolOptionsLabel.font = .systemFont(ofSize: 12)
+        toolOptionsLabel.textColor = .secondaryLabelColor
+        toolOptionsLabel.translatesAutoresizingMaskIntoConstraints = false
+        optionsBar.addSubview(toolOptionsLabel)
+        NSLayoutConstraint.activate([
+            toolOptionsLabel.leadingAnchor.constraint(equalTo: optionsBar.leadingAnchor, constant: 12),
+            toolOptionsLabel.centerYAnchor.constraint(equalTo: optionsBar.centerYAnchor)
+        ])
+
+        // 2. Document Tab Strip
+        let tabBar = makeChromeBar(height: 28)
+        tabStack.orientation = .horizontal
+        tabStack.spacing = 4
+        tabStack.alignment = .centerY
+        tabStack.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.addSubview(tabStack)
+        NSLayoutConstraint.activate([
+            tabStack.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor, constant: 8),
+            tabStack.trailingAnchor.constraint(lessThanOrEqualTo: tabBar.trailingAnchor, constant: -8),
+            tabStack.centerYAnchor.constraint(equalTo: tabBar.centerYAnchor)
+        ])
+
+        // 3. Left Docked Tools Sidebar
+        let toolsPanel = makeSidebarBox(title: "Tools", width: 64)
+
+        // 4. Right Docked Inspector Sidebar (Layers / History / Colors)
+        let rightSidebar = NSStackView()
+        rightSidebar.orientation = .vertical
+        rightSidebar.distribution = .fillEqually
+        rightSidebar.spacing = 1
+        rightSidebar.translatesAutoresizingMaskIntoConstraints = false
+        rightSidebar.wantsLayer = true
+        rightSidebar.layer?.backgroundColor = NSColor.separatorColor.cgColor
+
+        let layersBox = makeInspectorSection(title: "Layers", placeholder: "Layer controls in Step 3")
+        let historyBox = makeInspectorSection(title: "History", placeholder: "History list in Step 6")
+        let colorsBox = makeInspectorSection(title: "Colors", placeholder: "Color picker in Step 4")
+        rightSidebar.addArrangedSubview(layersBox)
+        rightSidebar.addArrangedSubview(historyBox)
+        rightSidebar.addArrangedSubview(colorsBox)
+
+        // 5. Center Canvas
+        canvasView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 6. Bottom Status Bar
+        let statusBar = makeChromeBar(height: 24)
+        statusLeftLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        statusLeftLabel.textColor = .secondaryLabelColor
+        statusLeftLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        statusCursorLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        statusCursorLabel.textColor = .secondaryLabelColor
+        statusCursorLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let zoomOutBtn = makeStatusButton(title: "−", action: #selector(zoomOutAction(_:)))
+        let zoomInBtn = makeStatusButton(title: "+", action: #selector(zoomInAction(_:)))
+        let fitBtn = makeStatusButton(title: "Fit", action: #selector(zoomToFitAction(_:)))
+
+        zoomSlider = NSSlider(value: 0, minValue: -1.3, maxValue: 1.5, target: self, action: #selector(zoomSliderChanged(_:)))
+        zoomSlider.controlSize = .mini
+        zoomSlider.translatesAutoresizingMaskIntoConstraints = false
+        zoomSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
+
+        statusZoomLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        statusZoomLabel.textColor = .secondaryLabelColor
+        statusZoomLabel.alignment = .right
+        statusZoomLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusZoomLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
+
+        let zoomControls = NSStackView(views: [fitBtn, zoomOutBtn, zoomSlider, zoomInBtn, statusZoomLabel])
+        zoomControls.orientation = .horizontal
+        zoomControls.spacing = 4
+        zoomControls.alignment = .centerY
+        zoomControls.translatesAutoresizingMaskIntoConstraints = false
+
+        statusBar.addSubview(statusLeftLabel)
+        statusBar.addSubview(statusCursorLabel)
+        statusBar.addSubview(zoomControls)
+        NSLayoutConstraint.activate([
+            statusLeftLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
+            statusLeftLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            statusCursorLabel.leadingAnchor.constraint(equalTo: statusLeftLabel.trailingAnchor, constant: 18),
+            statusCursorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            zoomControls.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            zoomControls.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+        ])
+
+        // Separators
+        let sep1 = makeHorizontalSeparator()
+        let sep2 = makeHorizontalSeparator()
+        let sepBottom = makeHorizontalSeparator()
+        let sepLeft = makeVerticalSeparator()
+        let sepRight = makeVerticalSeparator()
+
+        for v in [optionsBar, sep1, tabBar, sep2, toolsPanel, sepLeft, canvasView, sepRight, rightSidebar, sepBottom, statusBar] {
+            root.addSubview(v)
+        }
+
+        NSLayoutConstraint.activate([
+            optionsBar.topAnchor.constraint(equalTo: root.topAnchor),
+            optionsBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            optionsBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            sep1.topAnchor.constraint(equalTo: optionsBar.bottomAnchor),
+            sep1.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sep1.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            tabBar.topAnchor.constraint(equalTo: sep1.bottomAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            sep2.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            sep2.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sep2.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            sepBottom.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            sepBottom.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sepBottom.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            toolsPanel.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            toolsPanel.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            toolsPanel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+
+            sepLeft.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            sepLeft.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            sepLeft.leadingAnchor.constraint(equalTo: toolsPanel.trailingAnchor),
+
+            rightSidebar.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            rightSidebar.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            rightSidebar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            rightSidebar.widthAnchor.constraint(equalToConstant: 220),
+
+            sepRight.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            sepRight.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            sepRight.trailingAnchor.constraint(equalTo: rightSidebar.leadingAnchor),
+
+            canvasView.topAnchor.constraint(equalTo: sep2.bottomAnchor),
+            canvasView.bottomAnchor.constraint(equalTo: sepBottom.topAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: sepLeft.trailingAnchor),
+            canvasView.trailingAnchor.constraint(equalTo: sepRight.leadingAnchor)
+        ])
+    }
+
+    private func makeChromeBar(height: CGFloat) -> NSView {
+        let bar = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        bar.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return bar
+    }
+
+    private func makeSidebarBox(title: String, width: CGFloat) -> NSView {
+        let view = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        view.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
+            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4)
+        ])
+        return view
+    }
+
+    private func makeInspectorSection(title: String, placeholder: String) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+
+        let header = NSTextField(labelWithString: title)
+        header.font = .systemFont(ofSize: 11, weight: .semibold)
+        header.textColor = .labelColor
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let body = NSTextField(labelWithString: placeholder)
+        body.font = .systemFont(ofSize: 11)
+        body.textColor = .tertiaryLabelColor
+        body.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(header)
+        container.addSubview(body)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            body.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            body.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+        return container
+    }
+
+    private func makeHorizontalSeparator() -> NSView {
+        let line = NSView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.wantsLayer = true
+        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return line
+    }
+
+    private func makeVerticalSeparator() -> NSView {
+        let line = NSView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.wantsLayer = true
+        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        line.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        return line
+    }
+
+    private func makeStatusButton(title: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: title, target: self, action: action)
+        btn.bezelStyle = .recessed
+        btn.controlSize = .mini
+        btn.font = .systemFont(ofSize: 10, weight: .medium)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        return btn
+    }
+
+    private func wireCanvasCallbacks() {
+        canvasView.onZoomChanged = { [weak self] zoom in
+            guard let self else { return }
+            let pct = Int(round(zoom * 100))
+            self.statusZoomLabel.stringValue = "\(pct)%"
+            self.zoomSlider?.doubleValue = log10(Double(zoom))
+        }
+        canvasView.onCursorMoved = { [weak self] pt in
+            guard let self else { return }
+            if let pt {
+                self.statusCursorLabel.stringValue = "X: \(Int(pt.x))  Y: \(Int(pt.y))"
+            } else {
+                self.statusCursorLabel.stringValue = ""
+            }
+        }
+    }
+
+    // MARK: - View / Zoom Actions
+
+    @objc func zoomInAction(_ sender: Any?) { canvasView.zoomIn() }
+    @objc func zoomOutAction(_ sender: Any?) { canvasView.zoomOut() }
+    @objc func zoomToActualSizeAction(_ sender: Any?) { canvasView.zoomToActualSize() }
+    @objc func zoomToFitAction(_ sender: Any?) { canvasView.zoomToFit() }
+
+    @objc func togglePixelGridAction(_ sender: Any?) {
+        canvasView.showPixelGrid.toggle()
+        if let item = sender as? NSMenuItem {
+            item.state = canvasView.showPixelGrid ? .on : .off
+        }
+    }
+
+    @objc private func zoomSliderChanged(_ sender: NSSlider) {
+        let newZoom = CGFloat(pow(10.0, sender.doubleValue))
+        let center = NSPoint(x: canvasView.bounds.midX, y: canvasView.bounds.midY)
+        canvasView.setZoom(newZoom, anchoredAt: center)
+    }
+
+    // MARK: - Document Tabs & State
+
+    func addDocument(_ doc: DabDocument) {
+        documents.append(doc)
+        selectDocument(at: documents.count - 1)
+    }
+
+    func selectDocument(at index: Int) {
+        guard documents.indices.contains(index) else {
+            canvasView.document = nil
+            rebuildTabs()
+            updateStatusBar()
+            return
+        }
+        activeIndex = index
+        canvasView.document = documents[index]
+        window?.title = "Dab — \(documents[index].title)"
+        rebuildTabs()
+        updateStatusBar()
+    }
+
+    func closeActiveTab() {
+        guard documents.indices.contains(activeIndex) else { return }
+        documents.remove(at: activeIndex)
+        if documents.isEmpty {
+            activeIndex = 0
+            canvasView.document = nil
+            window?.title = "Dab"
+            rebuildTabs()
+            updateStatusBar()
+        } else {
+            let next = min(activeIndex, documents.count - 1)
+            selectDocument(at: next)
+        }
+    }
+
+    private func rebuildTabs() {
+        for view in tabStack.arrangedSubviews {
+            tabStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        for (idx, doc) in documents.enumerated() {
+            let btn = NSButton(title: doc.title + (doc.isDirty ? " •" : ""), target: self, action: #selector(tabClicked(_:)))
+            btn.tag = idx
+            btn.bezelStyle = .recessed
+            btn.setButtonType(.pushOnPushOff)
+            btn.state = (idx == activeIndex) ? .on : .off
+            btn.font = .systemFont(ofSize: 11, weight: idx == activeIndex ? .semibold : .regular)
+            tabStack.addArrangedSubview(btn)
+        }
+    }
+
+    @objc private func tabClicked(_ sender: NSButton) {
+        selectDocument(at: sender.tag)
+    }
+
+    private func updateStatusBar() {
+        guard let doc = activeDocument else {
+            statusLeftLabel.stringValue = "No document open"
+            statusCursorLabel.stringValue = ""
+            statusZoomLabel.stringValue = ""
+            return
+        }
+        let layerWord = doc.layers.count == 1 ? "layer" : "layers"
+        statusLeftLabel.stringValue = "\(doc.width) × \(doc.height) px   •   \(doc.layers.count) \(layerWord)"
+        statusZoomLabel.stringValue = "\(Int(round(canvasView.zoom * 100)))%"
+    }
+
+    // MARK: - File Actions
+
+    func showNewDocumentDialog() {
+        let alert = NSAlert()
+        alert.messageText = "New Image"
+        alert.informativeText = "Choose canvas dimensions in pixels."
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+
+        let grid = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 84))
+
+        let wLabel = NSTextField(labelWithString: "Width:")
+        wLabel.frame = NSRect(x: 0, y: 58, width: 80, height: 22)
+        let wField = NSTextField(string: "\(DabDocument.defaultWidth)")
+        wField.frame = NSRect(x: 86, y: 58, width: 100, height: 22)
+
+        let hLabel = NSTextField(labelWithString: "Height:")
+        hLabel.frame = NSRect(x: 0, y: 30, width: 80, height: 22)
+        let hField = NSTextField(string: "\(DabDocument.defaultHeight)")
+        hField.frame = NSRect(x: 86, y: 30, width: 100, height: 22)
+
+        let bgLabel = NSTextField(labelWithString: "Background:")
+        bgLabel.frame = NSRect(x: 0, y: 2, width: 80, height: 22)
+        let bgPopup = NSPopUpButton(frame: NSRect(x: 86, y: 0, width: 130, height: 24))
+        bgPopup.addItems(withTitles: ["White", "Transparent"])
+
+        for v in [wLabel, wField, hLabel, hField, bgLabel, bgPopup] {
+            grid.addSubview(v)
+        }
+        alert.accessoryView = grid
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let width = max(1, min(16384, Int(wField.stringValue) ?? DabDocument.defaultWidth))
+        let height = max(1, min(16384, Int(hField.stringValue) ?? DabDocument.defaultHeight))
+        let bg: NSColor? = (bgPopup.indexOfSelectedItem == 0) ? .white : nil
+
+        let doc = DabDocument.makeBlank(
+            title: "Untitled \(documents.count + 1)",
+            width: width,
+            height: height,
+            backgroundColor: bg
+        )
+        addDocument(doc)
+    }
+
+    func openDocumentPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "dab") ?? .data,
+            .png,
+            .jpeg
+        ]
+
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            openURL(url)
+        }
+    }
+
+    func openURL(_ url: URL) {
+        do {
+            let doc = try FileFormat.open(url: url)
+            addDocument(doc)
+        } catch {
+            presentErrorAlert(title: "Could Not Open File", message: error.localizedDescription)
+        }
+    }
+
+    func saveActiveDocument() {
+        guard let doc = activeDocument else { return }
+        if let url = doc.fileURL {
+            do {
+                try FileFormat.save(doc, to: url)
+                doc.isDirty = false
+                rebuildTabs()
+            } catch {
+                presentErrorAlert(title: "Could Not Save File", message: error.localizedDescription)
+            }
+        } else {
+            saveActiveDocumentAs()
+        }
+    }
+
+    func saveActiveDocumentAs() {
+        guard let doc = activeDocument else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+
+        let baseName = (doc.title as NSString).deletingPathExtension
+        let defaultToDab = doc.layers.count > 1
+        panel.nameFieldStringValue = "\(baseName).\(defaultToDab ? "dab" : "png")"
+
+        // Simple format picker accessory (defaults to PNG for single-layer, DAB for multi-layer)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 32))
+        let label = NSTextField(labelWithString: "Format:")
+        label.frame = NSRect(x: 0, y: 6, width: 56, height: 20)
+        let formatPopup = NSPopUpButton(frame: NSRect(x: 60, y: 4, width: 190, height: 24))
+        formatPopup.addItems(withTitles: [
+            "Dab Project (.dab — keeps layers)",
+            "PNG Image (.png)",
+            "JPEG Image (.jpg)"
+        ])
+        formatPopup.selectItem(at: defaultToDab ? 0 : 1)
+        accessory.addSubview(label)
+        accessory.addSubview(formatPopup)
+        panel.accessoryView = accessory
+
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+
+        let chosenFormat: ExportFormat
+        let ext: String
+        switch formatPopup.indexOfSelectedItem {
+        case 1:
+            chosenFormat = .png
+            ext = "png"
+        case 2:
+            chosenFormat = .jpeg(quality: 0.9)
+            ext = "jpg"
+        default:
+            chosenFormat = .dab
+            ext = "dab"
+        }
+
+        if url.pathExtension.lowercased() != ext {
+            url = url.deletingPathExtension().appendingPathExtension(ext)
+        }
+
+        do {
+            try FileFormat.save(doc, to: url, format: chosenFormat)
+            doc.fileURL = url
+            doc.title = url.lastPathComponent
+            doc.isDirty = false
+            window?.title = "Dab — \(doc.title)"
+            rebuildTabs()
+        } catch {
+            presentErrorAlert(title: "Could Not Save File", message: error.localizedDescription)
+        }
+    }
+
+    private func presentErrorAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
