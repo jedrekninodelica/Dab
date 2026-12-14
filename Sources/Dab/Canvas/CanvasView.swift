@@ -206,8 +206,16 @@ final class CanvasView: NSView {
     private func startAntsTimerIfNeeded() {
         guard antsTimer == nil else { return }
         antsTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, let sel = self.document?.selection, !sel.isEmpty else {
-                self?.stopAntsTimer()
+            guard let self else { return }
+            if let f = self.floating {
+                // Fast vector-only ants phase tick for floating paste/move (zero pixel scanning!)
+                self.antsPhase = (self.antsPhase + 2) % 8
+                let vRect = self.convertImageRectToView(f.rect).insetBy(dx: -8, dy: -8)
+                self.setNeedsDisplay(vRect)
+                return
+            }
+            guard let sel = self.document?.selection, !sel.isEmpty else {
+                self.stopAntsTimer()
                 return
             }
             self.antsPhase = (self.antsPhase + 2) % 8
@@ -484,12 +492,11 @@ final class CanvasView: NSView {
             default: moved = false
             }
             if moved {
+                let oldViewRect = convertImageRectToView(floating!.rect)
                 floating = f
-                if let doc = document {
-                    doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
-                    refreshSelectionOverlay()
-                }
-                needsDisplay = true
+                onSelectionChanged?(f.rect)
+                let newViewRect = convertImageRectToView(f.rect)
+                setNeedsDisplay(oldViewRect.union(newViewRect).insetBy(dx: -12, dy: -12))
                 return
             }
         }
@@ -862,6 +869,7 @@ final class CanvasView: NSView {
             let dy = round(imgPt.y - start.y)
 
             if var f = floating {
+                let oldViewRect = convertImageRectToView(f.rect)
                 if let handle = activeHandle {
                     var r = dragStartRect
                     switch handle {
@@ -898,9 +906,9 @@ final class CanvasView: NSView {
                     f.rect = dragStartRect.offsetBy(dx: dx, dy: dy)
                 }
                 floating = f
-                doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
                 onSelectionChanged?(f.rect)
-                needsDisplay = true
+                let newViewRect = convertImageRectToView(f.rect)
+                setNeedsDisplay(oldViewRect.union(newViewRect).insetBy(dx: -12, dy: -12))
             } else {
                 moveDelta = CGPoint(x: dx, y: dy)
                 needsDisplay = true
@@ -985,11 +993,12 @@ final class CanvasView: NSView {
             refreshSelectionOverlay()
 
         case .move:
-            if floating != nil {
+            if let f = floating {
                 // Keep floating alive so user can continue dragging, resizing with handles, or nudging with arrow keys!
                 activeHandle = nil
                 dragStartImagePoint = nil
-                refreshSelectionOverlay()
+                doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
+                onSelectionChanged?(f.rect)
                 needsDisplay = true
             } else {
                 let dx = Int(moveDelta.x)
@@ -1097,16 +1106,9 @@ final class CanvasView: NSView {
         let visibleDocRect = destRect.intersection(dirtyRect)
         guard !visibleDocRect.isNull else { return }
 
-        // Drop shadow
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: -2),
-            blur: 10,
-            color: NSColor.black.withAlphaComponent(0.28).cgColor
-        )
-        ctx.setFillColor(NSColor.white.cgColor)
-        ctx.fill(destRect)
-        ctx.restoreGState()
+        // Lightweight crisp canvas outline (avoid per-frame CGContext software shadow blur!)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+        ctx.fill(destRect.offsetBy(dx: 0, dy: -2).insetBy(dx: -1, dy: -1))
 
         ctx.saveGState()
         ctx.clip(to: visibleDocRect)
