@@ -54,11 +54,25 @@ final class CanvasView: NSView {
     private var antsPhase: Int = 0
     private var antsTimer: Timer?
 
-    // Floating moved pixels during Move Selection drag
-    private var floatingPixelsImage: CGImage?
-    private var moveStartImagePoint: CGPoint?
-    private var moveDelta: CGPoint = .zero
+    // Floating moved/pasted pixels (Paint.NET-style live move + 8-handle resize until committed)
+    private enum ResizeHandle: CaseIterable {
+        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
+    }
+
+    private struct FloatingTransform {
+        let image: CGImage
+        let originalBounds: CGRect
+        var rect: CGRect
+        let historyLabel: String
+        let isPaste: Bool
+    }
+
+    private var floating: FloatingTransform?
+    private var activeHandle: ResizeHandle?
+    private var dragStartImagePoint: CGPoint?
+    private var dragStartRect: CGRect = .zero
     private var moveMaskOnly: Bool = false
+    private var moveDelta: CGPoint = .zero
 
     private static let minZoom: CGFloat = 0.05
     private static let maxZoom: CGFloat = 32.0
@@ -354,6 +368,93 @@ final class CanvasView: NSView {
         }
     }
 
+    // MARK: - Floating Paste & Move Commit (Paint.NET workflow)
+
+    var hasFloatingTransform: Bool { floating != nil }
+
+    /// Starts a live draggable & resizable pasted image on the active layer (just like Paint.NET).
+    func beginFloatingPaste(image: CGImage) {
+        commitFloatingIfNeeded()
+        guard let doc = document else { return }
+        let w = CGFloat(image.width)
+        let h = CGFloat(image.height)
+        let ox = w < CGFloat(doc.width) ? floor((CGFloat(doc.width) - w) * 0.5) : 0
+        let oy = h < CGFloat(doc.height) ? floor((CGFloat(doc.height) - h) * 0.5) : 0
+        let rect = CGRect(x: ox, y: oy, width: w, height: h)
+
+        floating = FloatingTransform(
+            image: image,
+            originalBounds: rect,
+            rect: rect,
+            historyLabel: "Paste",
+            isPaste: true
+        )
+        doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: rect)
+        refreshSelectionOverlay()
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    /// Commits any live floating pasted/moved pixels onto the active layer and records History.
+    func commitFloatingIfNeeded(clearSelectionAfter: Bool = false) {
+        guard let f = floating, let doc = document, let layer = doc.activeLayer else {
+            floating = nil
+            return
+        }
+        floating = nil
+        activeHandle = nil
+        dragStartImagePoint = nil
+
+        let ctx = layer.context
+        let h = CGFloat(doc.height)
+        let cgRect = CGRect(
+            x: f.rect.minX,
+            y: h - f.rect.maxY,
+            width: f.rect.width,
+            height: f.rect.height
+        )
+
+        ctx.saveGState()
+        ctx.interpolationQuality = .high
+        ctx.draw(f.image, in: cgRect)
+        ctx.restoreGState()
+        layer.markPixelsModified()
+
+        if clearSelectionAfter {
+            doc.selection = nil
+        } else {
+            doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
+        }
+        doc.recordHistory(f.historyLabel)
+        rebuildComposite()
+        onDocumentEdited?()
+    }
+
+    private func handleCenter(for handle: ResizeHandle, in viewRect: CGRect) -> CGPoint {
+        switch handle {
+        case .topLeft:     return CGPoint(x: viewRect.minX, y: viewRect.maxY)
+        case .top:         return CGPoint(x: viewRect.midX, y: viewRect.maxY)
+        case .topRight:    return CGPoint(x: viewRect.maxX, y: viewRect.maxY)
+        case .right:       return CGPoint(x: viewRect.maxX, y: viewRect.midY)
+        case .bottomRight: return CGPoint(x: viewRect.maxX, y: viewRect.minY)
+        case .bottom:      return CGPoint(x: viewRect.midX, y: viewRect.minY)
+        case .bottomLeft:  return CGPoint(x: viewRect.minX, y: viewRect.minY)
+        case .left:        return CGPoint(x: viewRect.minX, y: viewRect.midY)
+        }
+    }
+
+    private func hitTestHandle(at viewPoint: NSPoint, floatingRect: CGRect) -> ResizeHandle? {
+        let vRect = convertImageRectToView(floatingRect)
+        let hitRadius: CGFloat = 7.0
+        for h in ResizeHandle.allCases {
+            let c = handleCenter(for: h, in: vRect)
+            if abs(viewPoint.x - c.x) <= hitRadius && abs(viewPoint.y - c.y) <= hitRadius {
+                return h
+            }
+        }
+        return nil
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 49 { // Spacebar
             if !isSpacePressed {
@@ -363,7 +464,41 @@ final class CanvasView: NSView {
             return
         }
 
-        if event.keyCode == 53 { // Escape -> Deselect
+        // Return / Enter -> commit floating paste or move
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if floating != nil {
+                commitFloatingIfNeeded(clearSelectionAfter: false)
+                return
+            }
+        }
+
+        // Arrow keys -> nudge floating paste/move by 1px (Shift = 10px)
+        if var f = floating {
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            var moved = true
+            switch event.keyCode {
+            case 123: f.rect.origin.x -= step // Left
+            case 124: f.rect.origin.x += step // Right
+            case 126: f.rect.origin.y -= step // Up (top-left coords)
+            case 125: f.rect.origin.y += step // Down
+            default: moved = false
+            }
+            if moved {
+                floating = f
+                if let doc = document {
+                    doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
+                    refreshSelectionOverlay()
+                }
+                needsDisplay = true
+                return
+            }
+        }
+
+        if event.keyCode == 53 { // Escape -> commit & deselect
+            if floating != nil {
+                commitFloatingIfNeeded(clearSelectionAfter: true)
+                return
+            }
             if let doc = document, doc.selection != nil {
                 doc.selection = nil
                 refreshSelectionOverlay()
@@ -371,7 +506,14 @@ final class CanvasView: NSView {
             }
         }
 
-        if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Forward Delete -> Clear selection
+        if event.keyCode == 51 || event.keyCode == 117 { // Backspace / Forward Delete
+            if floating != nil {
+                // Cancel/delete floating pasted pixels
+                floating = nil
+                document?.selection = nil
+                rebuildComposite()
+                return
+            }
             if let doc = document, let sel = doc.selection, !sel.isEmpty, let layer = doc.activeLayer {
                 let dirty = sel.clearSelectedPixels(on: layer)
                 if !dirty.isEmpty {
@@ -598,14 +740,47 @@ final class CanvasView: NSView {
             refreshSelectionOverlay()
 
         case .move:
+            // If we already have a live floating paste/move, check resize handles or drag it!
+            if let f = floating {
+                if let handle = hitTestHandle(at: loc, floatingRect: f.rect) {
+                    isDrawing = true
+                    activeHandle = handle
+                    dragStartImagePoint = imgPt
+                    dragStartRect = f.rect
+                    return
+                }
+                if f.rect.contains(imgPt) {
+                    isDrawing = true
+                    activeHandle = nil
+                    dragStartImagePoint = imgPt
+                    dragStartRect = f.rect
+                    return
+                }
+                // Clicked outside floating rect -> commit it
+                commitFloatingIfNeeded(clearSelectionAfter: true)
+                return
+            }
+
+            // Otherwise lift the active selection into a live floating transform
             guard let sel = doc.selection, !sel.isEmpty, let layer = doc.activeLayer else { return }
             isDrawing = true
-            moveStartImagePoint = imgPt
+            dragStartImagePoint = imgPt
             moveDelta = .zero
             moveMaskOnly = event.modifierFlags.contains(.option)
             if !moveMaskOnly {
-                floatingPixelsImage = sel.extractPixels(from: layer, clearSource: true)
-                recomposite(in: sel.bounds)
+                let bounds = sel.bounds.integral
+                if let fullExtracted = sel.extractPixels(from: layer, clearSource: true),
+                   let cropped = fullExtracted.cropping(to: bounds) {
+                    floating = FloatingTransform(
+                        image: cropped,
+                        originalBounds: bounds,
+                        rect: bounds,
+                        historyLabel: "Move Pixels",
+                        isPaste: false
+                    )
+                    dragStartRect = bounds
+                    recomposite(in: bounds)
+                }
             }
             needsDisplay = true
 
@@ -682,8 +857,52 @@ final class CanvasView: NSView {
             }
 
         case .move:
-            if let start = moveStartImagePoint {
-                moveDelta = CGPoint(x: round(imgPt.x - start.x), y: round(imgPt.y - start.y))
+            guard let start = dragStartImagePoint else { return }
+            let dx = round(imgPt.x - start.x)
+            let dy = round(imgPt.y - start.y)
+
+            if var f = floating {
+                if let handle = activeHandle {
+                    var r = dragStartRect
+                    switch handle {
+                    case .topLeft:
+                        r.origin.x += dx; r.size.width -= dx
+                        r.origin.y += dy; r.size.height -= dy
+                    case .top:
+                        r.origin.y += dy; r.size.height -= dy
+                    case .topRight:
+                        r.size.width += dx
+                        r.origin.y += dy; r.size.height -= dy
+                    case .right:
+                        r.size.width += dx
+                    case .bottomRight:
+                        r.size.width += dx
+                        r.size.height += dy
+                    case .bottom:
+                        r.size.height += dy
+                    case .bottomLeft:
+                        r.origin.x += dx; r.size.width -= dx
+                        r.size.height += dy
+                    case .left:
+                        r.origin.x += dx; r.size.width -= dx
+                    }
+                    // Preserve aspect ratio when Shift is held on corner handles
+                    if event.modifierFlags.contains(.shift), dragStartRect.height > 0 {
+                        let aspect = dragStartRect.width / dragStartRect.height
+                        r.size.height = r.size.width / aspect
+                    }
+                    r.size.width = max(4, r.size.width)
+                    r.size.height = max(4, r.size.height)
+                    f.rect = r.integral
+                } else {
+                    f.rect = dragStartRect.offsetBy(dx: dx, dy: dy)
+                }
+                floating = f
+                doc.selection = SelectionMask.makeRect(width: doc.width, height: doc.height, rect: f.rect)
+                onSelectionChanged?(f.rect)
+                needsDisplay = true
+            } else {
+                moveDelta = CGPoint(x: dx, y: dy)
                 needsDisplay = true
             }
 
@@ -766,28 +985,25 @@ final class CanvasView: NSView {
             refreshSelectionOverlay()
 
         case .move:
-            let dx = Int(moveDelta.x)
-            let dy = Int(moveDelta.y)
-            if let floating = floatingPixelsImage, let layer = doc.activeLayer {
-                // Stamp lifted pixels at their new offset (CG y is inverted vs top-left dy)
-                let ctx = layer.context
-                ctx.saveGState()
-                let drawRect = CGRect(x: CGFloat(dx), y: CGFloat(-dy), width: CGFloat(doc.width), height: CGFloat(doc.height))
-                ctx.draw(floating, in: drawRect)
-                ctx.restoreGState()
-                layer.markPixelsModified()
-                doc.recordHistory("Move Pixels")
-                floatingPixelsImage = nil
+            if floating != nil {
+                // Keep floating alive so user can continue dragging, resizing with handles, or nudging with arrow keys!
+                activeHandle = nil
+                dragStartImagePoint = nil
+                refreshSelectionOverlay()
+                needsDisplay = true
+            } else {
+                let dx = Int(moveDelta.x)
+                let dy = Int(moveDelta.y)
+                if let sel = doc.selection {
+                    sel.offset(dx: dx, dy: dy)
+                    if sel.isEmpty { doc.selection = nil }
+                }
+                dragStartImagePoint = nil
+                moveDelta = .zero
+                moveMaskOnly = false
+                refreshSelectionOverlay()
+                needsDisplay = true
             }
-            if let sel = doc.selection {
-                sel.offset(dx: dx, dy: dy)
-                if sel.isEmpty { doc.selection = nil }
-            }
-            moveStartImagePoint = nil
-            moveDelta = .zero
-            moveMaskOnly = false
-            rebuildComposite()
-            onDocumentEdited?()
 
         default:
             break
@@ -903,19 +1119,36 @@ final class CanvasView: NSView {
         ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
         ctx.draw(image, in: destRect)
 
-        // Floating moved pixels preview during Move Selection drag
-        if let floating = floatingPixelsImage {
-            let shiftedRect = CGRect(
-                x: destRect.minX + moveDelta.x * zoom,
-                y: destRect.minY - moveDelta.y * zoom,
-                width: destRect.width,
-                height: destRect.height
-            )
-            ctx.draw(floating, in: shiftedRect)
-        }
+        // Floating moved/pasted pixels preview + Paint.NET-style 8 resize handles
+        if let f = floating {
+            let vRect = convertImageRectToView(f.rect)
+            ctx.saveGState()
+            ctx.interpolationQuality = zoom >= 1.0 ? .none : .high
+            ctx.draw(f.image, in: vRect)
+            ctx.restoreGState()
 
-        // Active selection marching-ants overlay
-        if let selImg = selectionOverlayImage {
+            // Crisp dashed border + 8 corner/edge handles
+            ctx.saveGState()
+            ctx.setLineWidth(1.0)
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.stroke(vRect)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineDash(phase: CGFloat(antsPhase), lengths: [4, 4])
+            ctx.stroke(vRect)
+
+            let handleSize: CGFloat = 7
+            for h in ResizeHandle.allCases {
+                let c = handleCenter(for: h, in: vRect)
+                let hr = CGRect(x: c.x - handleSize * 0.5, y: c.y - handleSize * 0.5, width: handleSize, height: handleSize)
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fill(hr)
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.stroke(hr)
+            }
+            ctx.restoreGState()
+        } else if let selImg = selectionOverlayImage {
+            // Active selection marching-ants overlay
             let selRect = CGRect(
                 x: destRect.minX + moveDelta.x * zoom,
                 y: destRect.minY - moveDelta.y * zoom,

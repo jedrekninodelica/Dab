@@ -208,7 +208,7 @@ final class ToolOptionsBar: NSView {
             stack.addArrangedSubview(makeHint("Drag freehand to select  •  ⌘D: Deselect  •  ⌘I: Invert"))
 
         case .move:
-            stack.addArrangedSubview(makeHint("Drag to move selected pixels  •  Option-drag: move outline only"))
+            stack.addArrangedSubview(makeHint("Drag to move  •  Handles to resize (Shift: aspect)  •  Arrows: nudge  •  Enter/⌘D: commit"))
         }
     }
 

@@ -306,6 +306,9 @@ final class MainWindowController: NSWindowController {
 
         toolState.onChange = { [weak self] in
             guard let self else { return }
+            if self.toolState.activeTool != .move && self.canvasView.hasFloatingTransform {
+                self.canvasView.commitFloatingIfNeeded(clearSelectionAfter: false)
+            }
             self.toolsPanel.syncSelection()
             self.toolOptionsBar.rebuildForActiveTool()
         }
@@ -405,26 +408,33 @@ final class MainWindowController: NSWindowController {
             return
         }
 
-        guard let pastedLayer = doc.addLayer(name: "Pasted Layer") else { return }
-        let pasteW = cgImage.width
-        let pasteH = cgImage.height
-        let ox = max(0, (doc.width - pasteW) / 2)
-        let oyTop = max(0, (doc.height - pasteH) / 2)
-        let oyCG = doc.height - oyTop - pasteH
+        canvasView.commitFloatingIfNeeded(clearSelectionAfter: false)
 
-        pastedLayer.context.draw(cgImage, in: CGRect(x: ox, y: oyCG, width: pasteW, height: pasteH))
-        pastedLayer.markPixelsModified()
-        doc.selection = SelectionMask.makeRect(
-            width: doc.width,
-            height: doc.height,
-            rect: CGRect(x: ox, y: oyTop, width: pasteW, height: pasteH)
-        )
-        doc.recordHistory("Paste")
-        canvasView.rebuildComposite()
-        layersPanel.reload()
-        historyPanel.reload()
-        rebuildTabs()
-        updateStatusBar()
+        // Paint.NET behavior: ask whether to expand canvas if pasted image is larger
+        if cgImage.width > doc.width || cgImage.height > doc.height {
+            let alert = NSAlert()
+            alert.messageText = "The image being pasted is larger than the canvas size."
+            alert.informativeText = "Pasted image: \(cgImage.width) × \(cgImage.height) px\nCanvas size: \(doc.width) × \(doc.height) px"
+            alert.addButton(withTitle: "Expand canvas")
+            alert.addButton(withTitle: "Keep canvas size")
+            alert.addButton(withTitle: "Cancel")
+
+            let resp = alert.runModal()
+            if resp == .alertThirdButtonReturn { return }
+            if resp == .alertFirstButtonReturn {
+                ImageOps.changeCanvasSize(
+                    doc,
+                    newWidth: max(doc.width, cgImage.width),
+                    newHeight: max(doc.height, cgImage.height),
+                    anchor: .topLeft
+                )
+                refreshAfterGeometryChange()
+            }
+        }
+
+        // Switch to Move Selected Pixels and float the pasted image with resize handles
+        toolState.activeTool = .move
+        canvasView.beginFloatingPaste(image: cgImage)
     }
 
     @objc func pasteIntoNewImageAction(_ sender: Any?) {
@@ -784,6 +794,10 @@ final class MainWindowController: NSWindowController {
 
     @objc func deselectAction(_ sender: Any?) {
         guard let doc = activeDocument else { return }
+        if canvasView.hasFloatingTransform {
+            canvasView.commitFloatingIfNeeded(clearSelectionAfter: true)
+            return
+        }
         doc.selection = nil
         canvasView.refreshSelectionOverlay()
     }

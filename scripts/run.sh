@@ -91,5 +91,7 @@ codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
 echo "Built $APP_DIR"
 
 if [[ "${1:-}" != "--build-only" ]]; then
+    pkill -x Dab 2>/dev/null || true
+    sleep 0.2
     open "$APP_DIR"
 fi
